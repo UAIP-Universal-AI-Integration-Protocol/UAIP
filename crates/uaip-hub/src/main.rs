@@ -5,12 +5,16 @@
 use anyhow::Result;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use uaip_hub::{
     api::rest::{create_router, AppState},
+    config::AppConfig,
     health::HealthChecker,
-    middleware::RateLimitLayer,
+    middleware::{
+        auth_middleware, logging_middleware, rate_limit_middleware, RateLimitConfig, RateLimitLayer,
+    },
     shutdown::shutdown_signal,
 };
 
@@ -36,25 +40,42 @@ async fn main() -> Result<()> {
 
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "UAIP Hub starting");
 
+    let app_config = AppConfig::load().unwrap_or_else(|e| {
+        tracing::warn!("Failed to load config/default.toml: {}", e);
+        AppConfig::default()
+    });
+
+    let database_url = std::env::var("DATABASE_URL")
+        .ok()
+        .or_else(|| (!app_config.database.url.is_empty()).then(|| app_config.database.url.clone()));
+
+    let redis_url = std::env::var("REDIS_URL")
+        .ok()
+        .or_else(|| (!app_config.redis.url.is_empty()).then(|| app_config.redis.url.clone()));
+
+    let nats_url = std::env::var("NATS_URL")
+        .ok()
+        .or_else(|| (!app_config.nats.url.is_empty()).then(|| app_config.nats.url.clone()));
+
     // Initialize database connection (optional)
-    let db_pool = match std::env::var("DATABASE_URL") {
-        Ok(url) => {
+    let db_pool = match database_url {
+        Some(url) => {
             tracing::info!("Connecting to PostgreSQL database...");
             match sqlx::postgres::PgPoolOptions::new()
-                .max_connections(5)
+                .max_connections(app_config.database.max_connections)
                 .connect(&url)
                 .await
             {
                 Ok(pool) => {
                     tracing::info!("PostgreSQL connection established");
-                    
+
                     // Run migrations
                     tracing::info!("Running database migrations...");
                     match sqlx::migrate!("../../migrations").run(&pool).await {
                         Ok(_) => tracing::info!("Migrations applied successfully"),
                         Err(e) => tracing::error!("Failed to apply migrations: {}", e),
                     }
-                    
+
                     Some(pool)
                 }
                 Err(e) => {
@@ -64,15 +85,15 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Err(_) => {
+        None => {
             tracing::info!("DATABASE_URL not set, skipping PostgreSQL connection");
             None
         }
     };
 
     // Initialize Redis connection (optional)
-    let redis_client = match std::env::var("REDIS_URL") {
-        Ok(url) => {
+    let redis_client = match redis_url {
+        Some(url) => {
             tracing::info!("Connecting to Redis...");
             match redis::Client::open(url.as_str()) {
                 Ok(client) => {
@@ -95,15 +116,15 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Err(_) => {
+        None => {
             tracing::info!("REDIS_URL not set, skipping Redis connection");
             None
         }
     };
 
     // Initialize NATS connection (optional)
-    let nats_client = match std::env::var("NATS_URL") {
-        Ok(url) => {
+    let nats_client = match nats_url {
+        Some(url) => {
             tracing::info!("Connecting to NATS...");
             match async_nats::connect(&url).await {
                 Ok(client) => {
@@ -117,7 +138,7 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Err(_) => {
+        None => {
             tracing::info!("NATS_URL not set, skipping NATS connection");
             None
         }
@@ -150,7 +171,11 @@ async fn main() -> Result<()> {
     let health_checker = Arc::new(health_checker);
 
     // Create rate limiter
-    let rate_limiter = RateLimitLayer::new(Default::default());
+    let rate_limiter = RateLimitLayer::new(RateLimitConfig {
+        max_requests: app_config.security.rate_limit_per_minute,
+        window_duration: Duration::from_secs(60),
+        burst_size: app_config.security.rate_limit_burst,
+    });
 
     // Spawn rate limiter cleanup task
     let cleanup_limiter = rate_limiter.clone();
@@ -164,10 +189,18 @@ async fn main() -> Result<()> {
     });
 
     // Create router with all middleware
-    let app = create_router(state).layer(axum::Extension(health_checker));
+    let app = create_router(state)
+        .layer(axum::middleware::from_fn(logging_middleware))
+        .layer(axum::middleware::from_fn(auth_middleware))
+        .layer(axum::middleware::from_fn_with_state(
+            rate_limiter.clone(),
+            rate_limit_middleware,
+        ))
+        .layer(axum::Extension(health_checker));
 
     // Bind to address
-    let addr = SocketAddr::from(([127, 0, 0, 1], 8443));
+    let addr: SocketAddr =
+        format!("{}:{}", app_config.server.host, app_config.server.port).parse()?;
     tracing::info!(
         address = %addr,
         "HTTP server listening"

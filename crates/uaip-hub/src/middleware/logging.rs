@@ -2,7 +2,12 @@
 //!
 //! Provides comprehensive request/response logging with correlation IDs
 
-use axum::{extract::Request, middleware::Next, response::Response};
+use axum::{
+    extract::Request,
+    http::{header::HeaderName, HeaderValue},
+    middleware::Next,
+    response::Response,
+};
 use std::time::Instant;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -34,7 +39,7 @@ pub async fn logging_middleware(request: Request, next: Next) -> Response {
     );
 
     // Process request
-    let response = next.run(request).await;
+    let mut response = next.run(request).await;
 
     // Calculate duration
     let duration = start.elapsed();
@@ -89,6 +94,12 @@ pub async fn logging_middleware(request: Request, next: Next) -> Response {
         status.as_u16(),
         duration.as_secs_f64(),
     );
+
+    if let Ok(request_id_value) = HeaderValue::from_str(&request_id) {
+        response
+            .headers_mut()
+            .insert(HeaderName::from_static(REQUEST_ID_HEADER), request_id_value);
+    }
 
     response
 }

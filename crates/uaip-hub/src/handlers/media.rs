@@ -8,7 +8,7 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Postgres, QueryBuilder, Row};
 use std::sync::Arc;
 use tracing::{error, info};
 use uuid::Uuid;
@@ -203,7 +203,7 @@ pub async fn list_media(
         let limit = query.limit.unwrap_or(50).min(100);
         let offset = query.offset.unwrap_or(0);
 
-        let mut sql = String::from(
+        let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(
             "SELECT id, filename, media_type, format, mime_type, size_bytes,
              duration_secs, width, height, storage_path, url, thumbnail_url,
              tags, status, uploaded_at
@@ -211,17 +211,19 @@ pub async fn list_media(
         );
 
         if let Some(ref media_type) = query.media_type {
-            sql.push_str(&format!(" AND media_type = '{}'", media_type));
+            qb.push(" AND media_type = ").push_bind(media_type);
         }
 
         if let Some(ref status) = query.status {
-            sql.push_str(&format!(" AND status = '{}'", status));
+            qb.push(" AND status = ").push_bind(status);
         }
 
-        sql.push_str(" ORDER BY uploaded_at DESC");
-        sql.push_str(&format!(" LIMIT {} OFFSET {}", limit, offset));
+        qb.push(" ORDER BY uploaded_at DESC LIMIT ")
+            .push_bind(limit)
+            .push(" OFFSET ")
+            .push_bind(offset);
 
-        match sqlx::query(&sql).fetch_all(pool).await {
+        match qb.build().fetch_all(pool).await {
             Ok(records) => {
                 for record in records {
                     let id: Uuid = record.try_get("id").unwrap_or_default();

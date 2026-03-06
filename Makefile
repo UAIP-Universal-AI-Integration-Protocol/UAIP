@@ -165,8 +165,16 @@ ps: ## Show running services
 
 migrate: ## Run database migrations
 	@echo "$(BLUE)Running database migrations...$(NC)"
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/000_core_tables.sql
 	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/001_initial_schema.sql
 	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/002_rbac_tables.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/003_performance_indexes.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/004_media_and_streaming.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/005_seed_admin_user.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/006_add_agent_type.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/007_password_security.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/008_add_agent_fields.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/009_split_users_agents.sql
 	@echo "$(GREEN)✓ Migrations complete$(NC)"
 
 db-shell: ## Open PostgreSQL shell
@@ -301,4 +309,5 @@ install-security-tools: ## Install security scanning tools
 	@echo "$(BLUE)Installing security tools...$(NC)"
 	cargo install cargo-audit cargo-deny
 	@echo "$(GREEN)✓ Security tools installed$(NC)"
+
 

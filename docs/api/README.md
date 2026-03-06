@@ -79,6 +79,8 @@ The `openapi.yaml` file is the **single source of truth** for the UAIP Hub API.
 - **Authentication** - User and device authentication
 - **Devices** - Device registration and management
 - **Messages** - Message routing and delivery
+- **Scenarios** - Scenario orchestration and execution
+- **Automation** - Rules and workflow orchestration
 - **System** - Health checks and monitoring
 - **WebSocket** - Real-time communication
 
@@ -93,6 +95,24 @@ The `openapi.yaml` file is the **single source of truth** for the UAIP Hub API.
 2. **Mutual TLS (X.509 Certificates)**
    For device-to-hub authentication
 
+3. **Tenant Context**
+   Protected endpoints are tenant-scoped. Use:
+   ```
+   X-Tenant-ID: <tenant-uuid>
+   ```
+   The tenant header must match the tenant scope embedded in the JWT (`tenant:<uuid>`).
+
+## 🔐 Automation/Scenario Authorization
+
+Automation and scenario endpoints are protected by automation scopes:
+
+| Scope | Access |
+|-------|--------|
+| `automation:read` | Read/list/get endpoints for rules, workflows, scenarios, and executions |
+| `automation:write` | Create/update/delete/state changes, execute, run/pause/resume/cancel, and cleanup |
+
+All automation/scenario data access is filtered by the authenticated tenant context.
+
 ## 📋 API Endpoints Overview
 
 ### Authentication
@@ -101,17 +121,25 @@ The `openapi.yaml` file is the **single source of truth** for the UAIP Hub API.
 |--------|----------|-------------|
 | POST | `/api/v1/auth/login` | User login, get JWT |
 | POST | `/api/v1/auth/refresh` | Refresh JWT token |
+| POST | `/api/v1/auth/logout` | Logout current client |
 
 ### Devices
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/v1/devices` | List all devices |
-| POST | `/api/v1/devices` | Register new device |
+| POST | `/api/v1/devices` | Initiate device registration (challenge) |
+| POST | `/api/v1/devices/register/complete` | Complete challenge-response registration |
 | GET | `/api/v1/devices/{deviceId}` | Get device details |
 | PUT | `/api/v1/devices/{deviceId}` | Update device |
 | DELETE | `/api/v1/devices/{deviceId}` | Unregister device |
 | POST | `/api/v1/devices/{deviceId}/command` | Send command to device |
+| PUT | `/api/v1/devices/{deviceId}/config` | Update device configuration |
+| GET | `/api/v1/devices/{deviceId}/capabilities` | Get device capabilities |
+| GET | `/api/v1/devices/{deviceId}/health` | Get device health |
+| GET | `/api/v1/devices/{deviceId}/status` | Get device status |
+| GET | `/api/v1/devices/{deviceId}/telemetry` | Get recent telemetry |
+| POST | `/api/v1/devices/{deviceId}/telemetry` | Record telemetry sample |
 
 ### Messages
 
@@ -120,14 +148,60 @@ The `openapi.yaml` file is the **single source of truth** for the UAIP Hub API.
 | POST | `/api/v1/messages` | Send a message |
 | GET | `/api/v1/messages/{messageId}` | Get message status |
 
+### Scenarios
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/scenarios` | List scenarios |
+| POST | `/api/v1/scenarios` | Create scenario |
+| GET | `/api/v1/scenarios/{scenario_id}` | Get scenario details |
+| PUT | `/api/v1/scenarios/{scenario_id}` | Update scenario |
+| DELETE | `/api/v1/scenarios/{scenario_id}` | Delete scenario |
+| POST | `/api/v1/scenarios/{scenario_id}/enable` | Enable scenario |
+| POST | `/api/v1/scenarios/{scenario_id}/disable` | Disable scenario |
+| GET | `/api/v1/scenarios/{scenario_id}/executions` | List scenario executions |
+| GET | `/api/v1/scenarios/executions/{execution_id}` | Get scenario execution |
+| POST | `/api/v1/scenarios/executions/cleanup` | Cleanup scenario execution history |
+| POST | `/api/v1/scenarios/execute` | Execute a scenario (or auto-create and run) |
+
+### Automation
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/automation/rules` | List rules |
+| POST | `/api/v1/automation/rules` | Create rule |
+| POST | `/api/v1/automation/rules/evaluate` | Evaluate rules and optionally execute actions |
+| GET | `/api/v1/automation/rules/{rule_id}` | Get rule |
+| PUT | `/api/v1/automation/rules/{rule_id}` | Update rule |
+| DELETE | `/api/v1/automation/rules/{rule_id}` | Delete rule |
+| POST | `/api/v1/automation/rules/{rule_id}/state` | Enable/disable rule |
+| GET | `/api/v1/automation/workflows` | List workflows |
+| POST | `/api/v1/automation/workflows` | Create workflow |
+| GET | `/api/v1/automation/workflows/{workflow_id}` | Get workflow |
+| PUT | `/api/v1/automation/workflows/{workflow_id}` | Update workflow |
+| DELETE | `/api/v1/automation/workflows/{workflow_id}` | Delete workflow |
+| POST | `/api/v1/automation/workflows/{workflow_id}/state` | Enable/disable workflow |
+| POST | `/api/v1/automation/workflows/{workflow_id}/executions` | Start workflow execution |
+| GET | `/api/v1/automation/workflows/executions` | List workflow executions |
+| GET | `/api/v1/automation/workflows/executions/{execution_id}` | Get workflow execution |
+| POST | `/api/v1/automation/workflows/executions/{execution_id}/next` | Execute next step |
+| POST | `/api/v1/automation/workflows/executions/{execution_id}/run` | Run execution |
+| POST | `/api/v1/automation/workflows/executions/{execution_id}/pause` | Pause execution |
+| POST | `/api/v1/automation/workflows/executions/{execution_id}/resume` | Resume execution |
+| POST | `/api/v1/automation/workflows/executions/{execution_id}/cancel` | Cancel execution |
+| POST | `/api/v1/automation/workflows/executions/cleanup` | Cleanup persisted executions |
+
 ### System
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/v1/system/health` | Full health check |
+| GET | `/api/v1/system/status` | Alias of full health check |
 | GET | `/api/v1/system/health/liveness` | Liveness probe (K8s) |
 | GET | `/api/v1/system/health/readiness` | Readiness probe (K8s) |
 | GET | `/metrics` | Prometheus metrics |
+| GET | `/api/v1/system/metrics` | Alias of Prometheus metrics |
+| POST | `/api/v1/system/backup` | Generate JSON backup snapshot |
 
 ### WebSocket
 
@@ -143,21 +217,20 @@ The `openapi.yaml` file is the **single source of truth** for the UAIP Hub API.
 curl -X POST http://localhost:8443/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{
-    "username": "admin",
-    "password": "password123"
+    "grant_type": "client_credentials",
+    "client_id": "admin@uaip.io",
+    "client_secret": "password123"
   }'
 ```
 
 Response:
 ```json
 {
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "token_type": "Bearer",
   "expires_in": 3600,
-  "user": {
-    "id": "uuid",
-    "username": "admin",
-    "roles": ["admin"]
-  }
+  "scope": "admin device:read device:write ai:read ai:write",
+  "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
 }
 ```
 
@@ -339,8 +412,8 @@ curl http://localhost:8443/api/v1/system/health
 # Login
 TOKEN=$(curl -X POST http://localhost:8443/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"password123"}' \
-  | jq -r '.token')
+  -d '{"grant_type":"client_credentials","client_id":"admin@uaip.io","client_secret":"password123"}' \
+  | jq -r '.access_token')
 
 # List devices
 curl http://localhost:8443/api/v1/devices \
@@ -351,10 +424,10 @@ curl -X POST http://localhost:8443/api/v1/devices \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
+    "device_id": "device-kitchen-light-001",
     "name": "Kitchen Light",
     "device_type": "light",
-    "capabilities": ["on_off", "brightness"],
-    "location": "Kitchen"
+    "capabilities": ["on_off", "brightness"]
   }'
 ```
 

@@ -3,7 +3,7 @@
 //! Implements token bucket algorithm for rate limiting
 
 use axum::{
-    extract::Request,
+    extract::{Request, State},
     http::StatusCode,
     middleware::Next,
     response::{IntoResponse, Response},
@@ -114,9 +114,9 @@ impl RateLimitLayer {
 
 /// Rate limiting middleware
 pub async fn rate_limit_middleware(
+    State(limiter): State<RateLimitLayer>,
     request: Request,
     next: Next,
-    limiter: RateLimitLayer,
 ) -> Response {
     // Extract client identifier (IP address or user ID)
     let client_ip = request

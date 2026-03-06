@@ -233,13 +233,6 @@ impl WorkflowEngine {
 
     /// Register a workflow
     pub fn register_workflow(&mut self, workflow: Workflow) -> Result<()> {
-        if !workflow.enabled {
-            return Err(UaipError::InvalidState(format!(
-                "Cannot register disabled workflow: {}",
-                workflow.id
-            )));
-        }
-
         self.workflows.insert(workflow.id.clone(), workflow);
         Ok(())
     }
@@ -257,9 +250,38 @@ impl WorkflowEngine {
         self.workflows.get(workflow_id)
     }
 
+    /// Get a mutable workflow by ID
+    pub fn get_workflow_mut(&mut self, workflow_id: &str) -> Option<&mut Workflow> {
+        self.workflows.get_mut(workflow_id)
+    }
+
     /// Get all registered workflows
     pub fn get_all_workflows(&self) -> Vec<&Workflow> {
         self.workflows.values().collect()
+    }
+
+    /// Enable a workflow.
+    pub fn enable_workflow(&mut self, workflow_id: &str) -> Result<()> {
+        let workflow = self
+            .workflows
+            .get_mut(workflow_id)
+            .ok_or_else(|| UaipError::NotFound(format!("Workflow not found: {}", workflow_id)))?;
+
+        workflow.enabled = true;
+        workflow.updated_at = Utc::now();
+        Ok(())
+    }
+
+    /// Disable a workflow.
+    pub fn disable_workflow(&mut self, workflow_id: &str) -> Result<()> {
+        let workflow = self
+            .workflows
+            .get_mut(workflow_id)
+            .ok_or_else(|| UaipError::NotFound(format!("Workflow not found: {}", workflow_id)))?;
+
+        workflow.enabled = false;
+        workflow.updated_at = Utc::now();
+        Ok(())
     }
 
     /// Start a workflow execution
@@ -310,6 +332,11 @@ impl WorkflowEngine {
     /// Get execution by ID (mutable)
     pub fn get_execution_mut(&mut self, execution_id: &str) -> Option<&mut WorkflowExecution> {
         self.executions.get_mut(execution_id)
+    }
+
+    /// Insert or replace an execution in the runtime store.
+    pub fn insert_execution(&mut self, execution: WorkflowExecution) {
+        self.executions.insert(execution.id.clone(), execution);
     }
 
     /// Cancel an execution
@@ -422,8 +449,16 @@ impl WorkflowEngine {
         };
 
         execution.step_history.push(step_exec);
-        execution.current_step_index += 1;
         execution.updated_at = Utc::now();
+
+        if step_result == StepState::Failed {
+            execution.state = WorkflowState::Failed;
+            execution.error = Some(format!("Step '{}' failed", step.name));
+            execution.completed_at = Some(Utc::now());
+            return Ok(StepState::Failed);
+        }
+
+        execution.current_step_index += 1;
 
         // Check if all steps are completed
         if execution.current_step_index >= workflow.steps.len() {
@@ -674,6 +709,16 @@ mod tests {
     }
 
     #[test]
+    fn test_register_disabled_workflow() {
+        let mut engine = WorkflowEngine::new();
+        let mut workflow = create_test_workflow();
+        workflow.enabled = false;
+
+        assert!(engine.register_workflow(workflow.clone()).is_ok());
+        assert!(!engine.get_workflow(&workflow.id).unwrap().enabled);
+    }
+
+    #[test]
     fn test_workflow_unregistration() {
         let mut engine = WorkflowEngine::new();
         let workflow = create_test_workflow();
@@ -749,6 +794,20 @@ mod tests {
     }
 
     #[test]
+    fn test_enable_disable_workflow() {
+        let mut engine = WorkflowEngine::new();
+        let workflow = create_test_workflow();
+        let workflow_id = workflow.id.clone();
+        engine.register_workflow(workflow).unwrap();
+
+        engine.disable_workflow(&workflow_id).unwrap();
+        assert!(!engine.get_workflow(&workflow_id).unwrap().enabled);
+
+        engine.enable_workflow(&workflow_id).unwrap();
+        assert!(engine.get_workflow(&workflow_id).unwrap().enabled);
+    }
+
+    #[test]
     fn test_cancel_execution() {
         let mut engine = WorkflowEngine::new();
         let workflow = create_test_workflow();
@@ -780,6 +839,41 @@ mod tests {
         // Execute first step (should be skipped due to condition)
         let result = engine.execute_next_step(&execution_id).unwrap();
         assert_eq!(result, StepState::Skipped);
+    }
+
+    #[test]
+    fn test_failed_step_fails_execution() {
+        let mut engine = WorkflowEngine::new();
+        let mut workflow = create_test_workflow();
+        workflow.steps = vec![WorkflowStep {
+            id: "step_failed".to_string(),
+            name: "Failing Condition".to_string(),
+            step_type: StepType::Condition,
+            config: {
+                let mut config = HashMap::new();
+                config.insert("expression".to_string(), serde_json::json!("false"));
+                config
+            },
+            children: vec![],
+            condition: None,
+            max_retries: 0,
+            timeout_seconds: None,
+            on_error: "fail".to_string(),
+        }];
+
+        let workflow_id = workflow.id.clone();
+        engine.register_workflow(workflow).unwrap();
+        let execution_id = engine
+            .start_execution(&workflow_id, HashMap::new())
+            .unwrap();
+
+        let step_state = engine.execute_next_step(&execution_id).unwrap();
+        assert_eq!(step_state, StepState::Failed);
+
+        let execution = engine.get_execution(&execution_id).unwrap();
+        assert_eq!(execution.state, WorkflowState::Failed);
+        assert!(execution.error.is_some());
+        assert!(execution.completed_at.is_some());
     }
 
     #[test]

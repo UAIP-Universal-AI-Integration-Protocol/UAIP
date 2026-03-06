@@ -44,10 +44,8 @@ pub struct ChallengeResponse {
 /// Pending registration challenge
 #[derive(Debug, Clone)]
 struct PendingChallenge {
-    #[allow(dead_code)]
-    nonce: String, // Will be used for signature verification
+    nonce: String,
     request: RegistrationRequest,
-    #[allow(dead_code)]
     created_at: DateTime<Utc>, // Kept for audit purposes
     expires_at: DateTime<Utc>,
 }
@@ -172,11 +170,22 @@ impl RegistrationService {
             .parse_certificate(&response.certificate_pem)?;
         self.certificate_validator.validate(&cert_info)?;
 
-        // TODO: Verify signature of nonce with public key from certificate
-        // This would require implementing signature verification
-        // For now, we'll proceed with basic validation
-        if response.signature.is_empty() {
-            return Err(UaipError::InvalidParameter("Invalid signature".to_string()));
+        let signature = base64::engine::general_purpose::STANDARD
+            .decode(response.signature.as_bytes())
+            .map_err(|e| {
+                UaipError::InvalidParameter(format!("Invalid signature encoding: {}", e))
+            })?;
+
+        let challenge_verified = self.certificate_validator.verify_challenge(
+            &cert_info,
+            pending.nonce.as_bytes(),
+            &signature,
+        )?;
+
+        if !challenge_verified {
+            return Err(UaipError::AuthenticationFailed(
+                "Challenge signature verification failed".to_string(),
+            ));
         }
 
         // Create device in database
@@ -189,6 +198,7 @@ impl RegistrationService {
             capabilities: pending.request.capabilities.clone(),
             metadata: Some(serde_json::json!({
                 "registered_via": "challenge_response",
+                "challenge_issued_at": pending.created_at.to_rfc3339(),
                 "certificate_fingerprint": cert_info.fingerprint,
             })),
         };

@@ -8,6 +8,7 @@ use axum::{
     response::IntoResponse,
 };
 use futures_util::{SinkExt, StreamExt};
+use lazy_static::lazy_static;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::{broadcast, RwLock};
@@ -22,17 +23,13 @@ pub type SessionId = String;
 pub struct SessionManager {
     /// Active sessions (session_id -> sender)
     sessions: Arc<RwLock<HashMap<SessionId, broadcast::Sender<WsMessage>>>>,
-    /// Broadcast channel for global events
-    broadcast_tx: broadcast::Sender<WsMessage>,
 }
 
 impl SessionManager {
     /// Create a new session manager
     pub fn new() -> Self {
-        let (broadcast_tx, _) = broadcast::channel(100);
         Self {
             sessions: Arc::new(RwLock::new(HashMap::new())),
-            broadcast_tx,
         }
     }
 
@@ -54,7 +51,10 @@ impl SessionManager {
 
     /// Broadcast message to all sessions
     pub async fn broadcast(&self, message: WsMessage) {
-        let _ = self.broadcast_tx.send(message);
+        let sessions = self.sessions.read().await;
+        for tx in sessions.values() {
+            let _ = tx.send(message.clone());
+        }
     }
 
     /// Send message to specific session
@@ -76,6 +76,25 @@ impl Default for SessionManager {
     fn default() -> Self {
         Self::new()
     }
+}
+
+lazy_static! {
+    static ref GLOBAL_SESSION_MANAGER: Arc<SessionManager> = Arc::new(SessionManager::new());
+}
+
+/// Return number of active global WebSocket sessions.
+pub async fn active_session_count() -> usize {
+    GLOBAL_SESSION_MANAGER.session_count().await
+}
+
+/// Broadcast a server shutdown notice to all connected WebSocket sessions.
+pub async fn broadcast_shutdown_notice() {
+    GLOBAL_SESSION_MANAGER
+        .broadcast(WsMessage::Error {
+            code: "SERVER_SHUTDOWN".to_string(),
+            message: "Server is shutting down, connection will close".to_string(),
+        })
+        .await;
 }
 
 /// WebSocket message types
@@ -120,18 +139,18 @@ pub enum WsMessage {
 /// WebSocket upgrade handler
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(handle_socket)
+    ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
 
 /// Handle WebSocket connection
-async fn handle_socket(socket: WebSocket) {
+async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     let session_id = uuid::Uuid::new_v4().to_string();
     info!("New WebSocket connection: {}", session_id);
 
-    // Create session manager (in production, this would be shared via AppState)
-    let session_manager = Arc::new(SessionManager::new());
+    // Use shared session manager so broadcast and point-to-point delivery are global.
+    let session_manager = GLOBAL_SESSION_MANAGER.clone();
     let mut rx = session_manager.register(session_id.clone()).await;
 
     let (mut sender, mut receiver) = socket.split();
@@ -158,6 +177,7 @@ async fn handle_socket(socket: WebSocket) {
     // Task for receiving messages from client
     let session_id_clone = session_id.clone();
     let session_manager_clone = session_manager.clone();
+    let state_clone = state.clone();
     let recv_task = tokio::spawn(async move {
         // Heartbeat timer
         let mut heartbeat_interval = tokio::time::interval(Duration::from_secs(30));
@@ -172,6 +192,7 @@ async fn handle_socket(socket: WebSocket) {
                                 msg,
                                 &session_id_clone,
                                 &session_manager_clone,
+                                &state_clone,
                             )
                             .await
                             {
@@ -214,6 +235,7 @@ async fn handle_message(
     msg: Message,
     session_id: &str,
     session_manager: &SessionManager,
+    state: &Arc<AppState>,
 ) -> Result<(), String> {
     match msg {
         Message::Text(text) => {
@@ -253,19 +275,103 @@ async fn handle_message(
                 WsMessage::Command {
                     device_id,
                     action,
-                    parameters: _,
+                    parameters,
                 } => {
                     info!(
                         "Received command from {}: {} on device {}",
                         session_id, action, device_id
                     );
-                    // TODO: Forward command to device via router
+
+                    let message_id = format!("msg_{}", uuid::Uuid::new_v4());
+                    let correlation_id = uuid::Uuid::new_v4().to_string();
+                    let payload = parameters.unwrap_or_else(|| serde_json::json!({}));
+                    let mut status = "queued".to_string();
+
+                    if let Some(db_pool) = state.db_pool.as_ref() {
+                        if let Err(e) = sqlx::query(
+                            "INSERT INTO message_log (
+                                id, message_id, correlation_id, sender_id, recipient_id,
+                                action, qos_level, priority, status, payload
+                             )
+                             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                        )
+                        .bind(uuid::Uuid::new_v4())
+                        .bind(&message_id)
+                        .bind(&correlation_id)
+                        .bind(session_id)
+                        .bind(&device_id)
+                        .bind(&action)
+                        .bind(1_i16)
+                        .bind("normal")
+                        .bind("queued")
+                        .bind(payload.clone())
+                        .execute(db_pool)
+                        .await
+                        {
+                            error!(
+                                "Failed to persist WS command {} for {}: {}",
+                                action, device_id, e
+                            );
+                        }
+                    }
+
+                    if let Some(nats_client) = state.nats_client.as_ref() {
+                        let subject = format!("uaip.device.{}", device_id);
+                        let outbound = serde_json::json!({
+                            "type": "command",
+                            "message_id": message_id,
+                            "correlation_id": correlation_id,
+                            "device_id": device_id.clone(),
+                            "action": action.clone(),
+                            "parameters": payload,
+                            "timestamp": chrono::Utc::now().to_rfc3339(),
+                            "sender": session_id
+                        });
+
+                        let bytes = serde_json::to_vec(&outbound)
+                            .map_err(|e| format!("Failed to serialize command: {}", e))?;
+
+                        match nats_client.publish(subject, bytes.into()).await {
+                            Ok(_) => {
+                                status = "sent".to_string();
+                                if let Some(db_pool) = state.db_pool.as_ref() {
+                                    let _ = sqlx::query(
+                                        "UPDATE message_log SET status = $1 WHERE message_id = $2",
+                                    )
+                                    .bind("sent")
+                                    .bind(&message_id)
+                                    .execute(db_pool)
+                                    .await;
+                                }
+                            }
+                            Err(e) => {
+                                status = "publish_failed".to_string();
+                                warn!(
+                                    "Failed to publish command {} to device {} via NATS: {}",
+                                    action, device_id, e
+                                );
+                                if let Some(db_pool) = state.db_pool.as_ref() {
+                                    let _ = sqlx::query(
+                                        "UPDATE message_log SET status = $1 WHERE message_id = $2",
+                                    )
+                                    .bind("failed")
+                                    .bind(&message_id)
+                                    .execute(db_pool)
+                                    .await;
+                                }
+                            }
+                        }
+                    }
+
                     session_manager
                         .send_to_session(
                             session_id,
                             WsMessage::Ack {
-                                request_id: None,
-                                message: format!("Command sent to device: {}", device_id),
+                                request_id: Some(message_id),
+                                message: format!(
+                                    "Command processed for device: {} (status: {})",
+                                    device_id, status
+                                ),
                             },
                         )
                         .await;

@@ -12,7 +12,6 @@ use std::sync::Arc;
 use tracing::{error, info};
 use uuid::Uuid;
 
-
 use uaip_core::{
     ai_agent::{AgentConfig, AgentType, AiAgent, AiSession, InteractionType, SessionState},
     device::{Capability, DeviceId},
@@ -155,13 +154,34 @@ pub async fn list_ai_agents(
 
 /// Create a new AI session
 pub async fn create_ai_session(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Json(request): Json<CreateSessionRequest>,
 ) -> ApiResult<Json<SessionResponse>> {
     info!("Creating AI session for agent: {}", request.agent_id);
 
     let session = AiSession::new(request.agent_id);
     let session_id = session.id;
+
+    if let Some(pool) = &state.db_pool {
+        sqlx::query(
+            r#"
+            INSERT INTO ai_sessions (id, agent_id, state, started_at, last_activity_at, context_data)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            "#,
+        )
+        .bind(session_id)
+        .bind(session.agent_id)
+        .bind("active")
+        .bind(session.started_at)
+        .bind(session.last_activity_at)
+        .bind(serde_json::json!({}))
+        .execute(pool)
+        .await
+        .map_err(|e| {
+            error!("Failed to store AI session in database: {}", e);
+            uaip_core::error::UaipError::DatabaseError("Failed to create AI session".to_string())
+        })?;
+    }
 
     Ok(Json(SessionResponse {
         session_id,
@@ -174,20 +194,49 @@ pub async fn create_ai_session(
 
 /// Get session information
 pub async fn get_ai_session(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Path(session_id): Path<Uuid>,
 ) -> ApiResult<Json<SessionResponse>> {
     info!("Getting AI session: {}", session_id);
 
-    // Mock session for now
-    let session = AiSession::new(Uuid::new_v4());
+    let pool = state.db_pool.as_ref().ok_or_else(|| {
+        uaip_core::error::UaipError::InternalError("Database not configured".to_string())
+    })?;
+
+    let (agent_id, state_str, started_at): (Uuid, String, chrono::DateTime<chrono::Utc>) =
+        sqlx::query_as(
+            "SELECT agent_id, state, started_at
+             FROM ai_sessions
+             WHERE id = $1",
+        )
+        .bind(session_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| {
+            error!("Failed to query AI session {}: {}", session_id, e);
+            uaip_core::error::UaipError::DatabaseError("Failed to fetch AI session".to_string())
+        })?
+        .ok_or_else(|| {
+            uaip_core::error::UaipError::NotFound(format!("Session {} not found", session_id))
+        })?;
+
+    let devices: Vec<DeviceId> = sqlx::query_scalar(
+        "SELECT d.device_id
+         FROM ai_session_devices asd
+         JOIN devices d ON asd.device_id = d.id
+         WHERE asd.session_id = $1",
+    )
+    .bind(session_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
 
     Ok(Json(SessionResponse {
-        session_id: session.id,
-        agent_id: session.agent_id,
-        state: session.state,
-        started_at: session.started_at,
-        devices: session.devices,
+        session_id,
+        agent_id,
+        state: parse_session_state(&state_str),
+        started_at,
+        devices,
     }))
 }
 
@@ -328,6 +377,17 @@ pub struct InteractionResultResponse {
 pub struct SuccessResponse {
     pub success: bool,
     pub message: String,
+}
+
+fn parse_session_state(value: &str) -> SessionState {
+    match value.to_lowercase().as_str() {
+        "active" => SessionState::Active,
+        "paused" => SessionState::Paused,
+        "terminating" => SessionState::Terminating,
+        "terminated" => SessionState::Terminated,
+        "error" => SessionState::Error,
+        _ => SessionState::Active,
+    }
 }
 
 #[cfg(test)]

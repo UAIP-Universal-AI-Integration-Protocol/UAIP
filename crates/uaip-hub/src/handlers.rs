@@ -1,15 +1,20 @@
 //! Request handlers module
 
-use axum::{Extension, Json};
+use axum::{http::StatusCode, Extension, Json};
+use serde::Serialize;
 use std::sync::Arc;
 
 pub mod adapters;
 pub mod ai;
 pub mod auth;
+pub mod automation;
 pub mod commands;
 pub mod devices;
 pub mod media;
 pub mod metrics;
+pub mod scenarios;
+pub mod system;
+pub mod tenants;
 pub mod users;
 
 use crate::health::{HealthCheckResponse, HealthChecker};
@@ -20,6 +25,49 @@ pub async fn health_check(
 ) -> Json<HealthCheckResponse> {
     let health = checker.check_health().await;
     Json(health)
+}
+
+/// Liveness probe handler
+pub async fn health_liveness() -> StatusCode {
+    crate::health::liveness_probe().await
+}
+
+/// Readiness probe handler
+pub async fn health_readiness(Extension(checker): Extension<Arc<HealthChecker>>) -> StatusCode {
+    crate::health::readiness_probe(&checker).await
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProbeStatus {
+    pub status: String,
+}
+
+/// Liveness probe handler with status body
+pub async fn health_liveness_json() -> (StatusCode, Json<ProbeStatus>) {
+    (
+        StatusCode::OK,
+        Json(ProbeStatus {
+            status: "alive".to_string(),
+        }),
+    )
+}
+
+/// Readiness probe handler with status body
+pub async fn health_readiness_json(
+    Extension(checker): Extension<Arc<HealthChecker>>,
+) -> (StatusCode, Json<ProbeStatus>) {
+    let status = crate::health::readiness_probe(&checker).await;
+    let text = if status == StatusCode::OK {
+        "ready"
+    } else {
+        "not_ready"
+    };
+    (
+        status,
+        Json(ProbeStatus {
+            status: text.to_string(),
+        }),
+    )
 }
 
 #[cfg(test)]

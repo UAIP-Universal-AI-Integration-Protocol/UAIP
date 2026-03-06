@@ -43,6 +43,10 @@ tags:
     description: Device registration, discovery, and management
   - name: Messages
     description: Message routing and delivery
+  - name: Scenarios
+    description: Scenario orchestration and execution
+  - name: Automation
+    description: Automation rules and workflow orchestration
   - name: System
     description: System health, metrics, and monitoring
   - name: WebSocket
@@ -53,8 +57,8 @@ paths:
     post:
       tags:
         - Authentication
-      summary: User login
-      description: Authenticate user and receive JWT token
+      summary: Client login
+      description: Authenticate a user or AI agent and receive JWT tokens
       operationId: login
       requestBody:
         required: true
@@ -63,16 +67,23 @@ paths:
             schema:
               type: object
               required:
-                - username
-                - password
+                - grant_type
+                - client_id
+                - client_secret
               properties:
-                username:
+                grant_type:
                   type: string
-                  example: admin
-                password:
+                  example: client_credentials
+                client_id:
+                  type: string
+                  example: admin@uaip.io
+                client_secret:
                   type: string
                   format: password
                   example: password123
+                scope:
+                  type: string
+                  example: device:read ai:read
       responses:
         '200':
           description: Login successful
@@ -81,16 +92,23 @@ paths:
               schema:
                 type: object
                 properties:
-                  token:
+                  access_token:
                     type: string
                     description: JWT access token
                     example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                  token_type:
+                    type: string
+                    example: Bearer
                   expires_in:
                     type: integer
                     description: Token expiration time in seconds
                     example: 3600
-                  user:
-                    $ref: '#/components/schemas/User'
+                  scope:
+                    type: string
+                  refresh_token:
+                    type: string
+                  require_password_change:
+                    type: boolean
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
@@ -102,8 +120,17 @@ paths:
         - Authentication
       summary: Refresh JWT token
       description: Get a new JWT token using refresh token
-      security:
-        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - refresh_token
+              properties:
+                refresh_token:
+                  type: string
       responses:
         '200':
           description: Token refreshed
@@ -112,10 +139,35 @@ paths:
               schema:
                 type: object
                 properties:
-                  token:
+                  access_token:
+                    type: string
+                  token_type:
                     type: string
                   expires_in:
                     type: integer
+                  scope:
+                    type: string
+                  refresh_token:
+                    type: string
+
+  /api/v1/auth/logout:
+    post:
+      tags:
+        - Authentication
+      summary: Logout current client
+      description: Log out current authenticated client (stateless JWT logout acknowledgement).
+      responses:
+        '200':
+          description: Logout acknowledged
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
 
   /api/v1/devices:
     get:
@@ -175,8 +227,8 @@ paths:
     post:
       tags:
         - Devices
-      summary: Register a new device
-      description: Register a new IoT device with the hub
+      summary: Initiate device registration
+      description: Start challenge-response registration for a new IoT device
       operationId: registerDevice
       security:
         - bearerAuth: []
@@ -188,12 +240,12 @@ paths:
             schema:
               $ref: '#/components/schemas/DeviceRegistration'
       responses:
-        '201':
-          description: Device registered successfully
+        '200':
+          description: Registration challenge created
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Device'
+                $ref: '#/components/schemas/DeviceRegistrationChallenge'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -204,6 +256,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+
+  /api/v1/devices/register/complete:
+    post:
+      tags:
+        - Devices
+      summary: Complete device registration
+      description: Submit signed challenge and certificate to complete device registration
+      operationId: completeDeviceRegistration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceRegistrationComplete'
+      responses:
+        '200':
+          description: Device successfully registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceRegistrationCompleteResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
   /api/v1/devices/{deviceId}:
     get:
@@ -297,6 +374,180 @@ paths:
         '503':
           description: Device offline or unreachable
 
+  /api/v1/devices/{deviceId}/config:
+    put:
+      tags:
+        - Devices
+      summary: Update device configuration
+      operationId: updateDeviceConfig
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [configuration]
+              properties:
+                configuration:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Configuration updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+
+  /api/v1/devices/{deviceId}/capabilities:
+    get:
+      tags:
+        - Devices
+      summary: Get device capabilities
+      operationId: getDeviceCapabilities
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Device capabilities
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_id:
+                    type: string
+                  capabilities:
+                    type: object
+                    additionalProperties: true
+
+  /api/v1/devices/{deviceId}/health:
+    get:
+      tags:
+        - Devices
+      summary: Get device health
+      operationId: getDeviceHealth
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Device health details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_id:
+                    type: string
+                  status:
+                    type: string
+                  health:
+                    type: string
+                  last_seen:
+                    type: string
+                    nullable: true
+                  message:
+                    type: string
+
+  /api/v1/devices/{deviceId}/status:
+    get:
+      tags:
+        - Devices
+      summary: Get device status
+      operationId: getDeviceStatus
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Device status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_id:
+                    type: string
+                  status:
+                    type: string
+                  last_seen:
+                    type: string
+                    nullable: true
+
+  /api/v1/devices/{deviceId}/telemetry:
+    get:
+      tags:
+        - Devices
+      summary: Get recent device telemetry
+      operationId: getDeviceTelemetry
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 500
+      responses:
+        '200':
+          description: Recent telemetry samples
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_id:
+                    type: string
+                  points:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        timestamp:
+                          type: string
+                        data:
+                          type: object
+                          additionalProperties: true
+                        source:
+                          type: string
+    post:
+      tags:
+        - Devices
+      summary: Record device telemetry
+      operationId: recordDeviceTelemetry
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  additionalProperties: true
+                timestamp:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Telemetry accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_id:
+                    type: string
+                  status:
+                    type: string
+                  received_at:
+                    type: string
+
   /api/v1/messages:
     post:
       tags:
@@ -313,7 +564,7 @@ paths:
             schema:
               $ref: '#/components/schemas/Message'
       responses:
-        '202':
+        '200':
           description: Message accepted for routing
           content:
             application/json:
@@ -322,10 +573,12 @@ paths:
                 properties:
                   message_id:
                     type: string
-                    format: uuid
                   status:
                     type: string
-                    enum: [queued, routing, delivered]
+                    enum: [queued, routing, delivered, failed]
+                  queued_at:
+                    type: string
+                    format: date-time
         '400':
           $ref: '#/components/responses/BadRequest'
 
@@ -344,7 +597,6 @@ paths:
           required: true
           schema:
             type: string
-            format: uuid
       responses:
         '200':
           description: Message status
@@ -354,6 +606,668 @@ paths:
                 $ref: '#/components/schemas/MessageStatus'
         '404':
           $ref: '#/components/responses/NotFound'
+
+  /api/v1/scenarios:
+    get:
+      tags:
+        - Scenarios
+      summary: List scenarios
+      description: Requires `automation:read`. Results are filtered to the caller tenant scope.
+      responses:
+        '200':
+          description: Scenario list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScenarioListResponse'
+    post:
+      tags:
+        - Scenarios
+      summary: Create scenario
+      description: Requires `automation:write`. Scenario is created in the caller tenant scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScenarioCreateRequest'
+      responses:
+        '200':
+          description: Created scenario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+
+  /api/v1/scenarios/{scenario_id}:
+    get:
+      tags:
+        - Scenarios
+      summary: Get scenario
+      description: Requires `automation:read`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: scenario_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Scenario details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+    put:
+      tags:
+        - Scenarios
+      summary: Update scenario
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: scenario_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScenarioUpdateRequest'
+      responses:
+        '200':
+          description: Updated scenario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+    delete:
+      tags:
+        - Scenarios
+      summary: Delete scenario
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: scenario_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Scenario deleted
+          content:
+            application/json:
+              schema:
+                type: boolean
+
+  /api/v1/scenarios/{scenario_id}/enable:
+    post:
+      tags:
+        - Scenarios
+      summary: Enable scenario
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: scenario_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Scenario enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+
+  /api/v1/scenarios/{scenario_id}/disable:
+    post:
+      tags:
+        - Scenarios
+      summary: Disable scenario
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: scenario_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Scenario disabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+
+  /api/v1/scenarios/{scenario_id}/executions:
+    get:
+      tags:
+        - Scenarios
+      summary: List scenario executions
+      description: Requires `automation:read`. Results are filtered to the caller tenant scope.
+      parameters:
+        - name: scenario_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Scenario execution history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScenarioExecutionListResponse'
+
+  /api/v1/scenarios/executions/{execution_id}:
+    get:
+      tags:
+        - Scenarios
+      summary: Get scenario execution
+      description: Requires `automation:read`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: execution_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Scenario execution details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScenarioExecution'
+
+  /api/v1/scenarios/executions/cleanup:
+    post:
+      tags:
+        - Scenarios
+      summary: Cleanup scenario executions
+      description: Requires `automation:write`. Cleanup only affects executions in the caller tenant scope.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CleanupScenarioExecutionsRequest'
+      responses:
+        '200':
+          description: Cleanup result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupScenarioExecutionsResponse'
+
+  /api/v1/scenarios/execute:
+    post:
+      tags:
+        - Scenarios
+      summary: Execute scenario
+      description: Requires `automation:write`. Execute a scenario by id or auto-create an ad-hoc scenario in the caller tenant scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScenarioExecuteRequest'
+      responses:
+        '200':
+          description: Scenario execution completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScenarioExecuteResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/v1/automation/rules:
+    get:
+      tags:
+        - Automation
+      summary: List automation rules
+      description: Requires `automation:read`. Results are filtered to the caller tenant scope.
+      responses:
+        '200':
+          description: Rule list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuleListResponse'
+    post:
+      tags:
+        - Automation
+      summary: Create automation rule
+      description: Requires `automation:write`. Rule is created in the caller tenant scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleUpsertRequest'
+      responses:
+        '200':
+          description: Created rule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+
+  /api/v1/automation/rules/evaluate:
+    post:
+      tags:
+        - Automation
+      summary: Evaluate rules
+      description: Requires `automation:write`. Evaluation uses rules scoped to the caller tenant.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvaluateRulesRequest'
+      responses:
+        '200':
+          description: Rule evaluation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluateRulesResponse'
+
+  /api/v1/automation/rules/{rule_id}:
+    get:
+      tags:
+        - Automation
+      summary: Get rule
+      description: Requires `automation:read`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Rule details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+    put:
+      tags:
+        - Automation
+      summary: Update rule
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleUpsertRequest'
+      responses:
+        '200':
+          description: Updated rule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+    delete:
+      tags:
+        - Automation
+      summary: Delete rule
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Rule deleted
+          content:
+            application/json:
+              schema:
+                type: boolean
+
+  /api/v1/automation/rules/{rule_id}/state:
+    post:
+      tags:
+        - Automation
+      summary: Enable or disable rule
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleStateRequest'
+      responses:
+        '200':
+          description: Updated rule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+
+  /api/v1/automation/workflows:
+    get:
+      tags:
+        - Automation
+      summary: List workflows
+      description: Requires `automation:read`. Results are filtered to the caller tenant scope.
+      responses:
+        '200':
+          description: Workflow list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowListResponse'
+    post:
+      tags:
+        - Automation
+      summary: Create workflow
+      description: Requires `automation:write`. Workflow is created in the caller tenant scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowUpsertRequest'
+      responses:
+        '200':
+          description: Created workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workflow'
+
+  /api/v1/automation/workflows/{workflow_id}:
+    get:
+      tags:
+        - Automation
+      summary: Get workflow
+      description: Requires `automation:read`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: workflow_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Workflow details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workflow'
+    put:
+      tags:
+        - Automation
+      summary: Update workflow
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: workflow_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowUpsertRequest'
+      responses:
+        '200':
+          description: Updated workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workflow'
+    delete:
+      tags:
+        - Automation
+      summary: Delete workflow
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: workflow_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Workflow deleted
+          content:
+            application/json:
+              schema:
+                type: boolean
+
+  /api/v1/automation/workflows/{workflow_id}/state:
+    post:
+      tags:
+        - Automation
+      summary: Enable or disable workflow
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: workflow_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowStateRequest'
+      responses:
+        '200':
+          description: Updated workflow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workflow'
+
+  /api/v1/automation/workflows/{workflow_id}/executions:
+    post:
+      tags:
+        - Automation
+      summary: Start workflow execution
+      description: Requires `automation:write`. Execution is started within the caller tenant scope.
+      parameters:
+        - name: workflow_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartWorkflowExecutionRequest'
+      responses:
+        '200':
+          description: Started workflow execution
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowExecutionResponse'
+
+  /api/v1/automation/workflows/executions:
+    get:
+      tags:
+        - Automation
+      summary: List workflow executions
+      description: Requires `automation:read`. Results are filtered to the caller tenant scope.
+      responses:
+        '200':
+          description: Workflow execution list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowExecutionListResponse'
+
+  /api/v1/automation/workflows/executions/cleanup:
+    post:
+      tags:
+        - Automation
+      summary: Cleanup workflow executions
+      description: Requires `automation:write`. Cleanup only affects executions in the caller tenant scope.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CleanupExecutionsRequest'
+      responses:
+        '200':
+          description: Cleanup result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupExecutionsResponse'
+
+  /api/v1/automation/workflows/executions/{execution_id}:
+    get:
+      tags:
+        - Automation
+      summary: Get workflow execution
+      description: Requires `automation:read`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: execution_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Workflow execution details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowExecutionResponse'
+
+  /api/v1/automation/workflows/executions/{execution_id}/next:
+    post:
+      tags:
+        - Automation
+      summary: Execute next workflow step
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: execution_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Execution progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionProgressResponse'
+
+  /api/v1/automation/workflows/executions/{execution_id}/run:
+    post:
+      tags:
+        - Automation
+      summary: Run workflow execution
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: execution_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunExecutionRequest'
+      responses:
+        '200':
+          description: Execution state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowExecutionResponse'
+
+  /api/v1/automation/workflows/executions/{execution_id}/pause:
+    post:
+      tags:
+        - Automation
+      summary: Pause workflow execution
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: execution_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paused execution
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowExecutionResponse'
+
+  /api/v1/automation/workflows/executions/{execution_id}/resume:
+    post:
+      tags:
+        - Automation
+      summary: Resume workflow execution
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: execution_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Resumed execution
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowExecutionResponse'
+
+  /api/v1/automation/workflows/executions/{execution_id}/cancel:
+    post:
+      tags:
+        - Automation
+      summary: Cancel workflow execution
+      description: Requires `automation:write`. Access is restricted to the caller tenant scope.
+      parameters:
+        - name: execution_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Cancelled execution
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowExecutionResponse'
 
   /api/v1/system/health:
     get:
@@ -369,6 +1283,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthStatus'
+
+  /api/v1/system/status:
+    get:
+      tags:
+        - System
+      summary: System status
+      description: Alias for full system health
+      responses:
+        '200':
+          description: System status payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /api/v1/system/backup:
+    post:
+      tags:
+        - System
+      summary: Create system backup
+      description: Generate a JSON backup snapshot in local backup directory.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SystemBackupRequest'
+      responses:
+        '200':
+          description: Backup created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemBackupResponse'
         '503':
           description: System is unhealthy or degraded
           content:
@@ -432,6 +1380,20 @@ paths:
                 # HELP uaip_http_requests_total Total number of HTTP requests
                 # TYPE uaip_http_requests_total counter
                 uaip_http_requests_total{method="GET",endpoint="/api/v1/devices",status="200"} 1234
+
+  /api/v1/system/metrics:
+    get:
+      tags:
+        - System
+      summary: Prometheus metrics (alias)
+      description: Alias endpoint for Prometheus metrics
+      responses:
+        '200':
+          description: Metrics in Prometheus format
+          content:
+            text/plain:
+              schema:
+                type: string
 
   /ws/devices:
     get:
@@ -534,7 +1496,7 @@ components:
           example: thermostat
         status:
           type: string
-          enum: [online, offline, error]
+          enum: [online, offline, error, maintenance, deactivated]
         capabilities:
           type: array
           items:
@@ -556,30 +1518,91 @@ components:
     DeviceRegistration:
       type: object
       required:
+        - device_id
         - name
         - device_type
       properties:
+        device_id:
+          type: string
         name:
           type: string
         device_type:
           type: string
+        manufacturer:
+          type: string
+          nullable: true
+        model:
+          type: string
+          nullable: true
         capabilities:
           type: array
           items:
             type: string
-        location:
+
+    DeviceRegistrationChallenge:
+      type: object
+      properties:
+        device_id:
           type: string
-        metadata:
-          type: object
-          additionalProperties: true
+        challenge:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    DeviceRegistrationComplete:
+      type: object
+      required:
+        - device_id
+        - challenge
+        - signature
+        - certificate_pem
+      properties:
+        device_id:
+          type: string
+        challenge:
+          type: string
+        signature:
+          type: string
+          description: Base64 signature of challenge
+        certificate_pem:
+          type: string
+          description: PEM encoded X.509 certificate
+
+    DeviceRegistrationCompleteResponse:
+      type: object
+      properties:
+        device_id:
+          type: string
+        status:
+          type: string
+        registered_at:
+          type: string
+          format: date-time
 
     DeviceUpdate:
       type: object
       properties:
         name:
           type: string
-        location:
+        device_type:
           type: string
+        manufacturer:
+          type: string
+        model:
+          type: string
+        firmware_version:
+          type: string
+        capabilities:
+          type: array
+          items:
+            type: string
+        configuration:
+          type: object
+          additionalProperties: true
+        status:
+          type: string
+          enum: [online, offline, error, maintenance, deactivated]
         metadata:
           type: object
           additionalProperties: true
@@ -587,87 +1610,701 @@ components:
     DeviceCommand:
       type: object
       required:
-        - command
+        - action
       properties:
-        command:
+        action:
           type: string
-          example: set_temperature
-        params:
+          example: reboot
+        parameters:
           type: object
           additionalProperties: true
-          example:
-            temperature: 22.5
-            mode: auto
-        qos:
-          type: integer
-          enum: [0, 1, 2]
-          default: 1
-          description: Quality of Service level
         priority:
-          type: integer
-          minimum: 0
-          maximum: 10
-          default: 5
+          type: string
+          enum: [low, normal, high, critical]
+          default: normal
 
     CommandResponse:
       type: object
       properties:
         message_id:
           type: string
-          format: uuid
         status:
           type: string
-          enum: [queued, sent, acknowledged, failed]
-        timestamp:
+          enum: [queued, sent, pending, failed]
+        queued_at:
           type: string
           format: date-time
 
     Message:
       type: object
       required:
-        - source
-        - destination
-        - payload
+        - recipient_id
+        - action
       properties:
-        source:
-          type: string
-          description: Source device or service ID
-        destination:
+        recipient_id:
           type: string
           description: Destination device or service ID
+        action:
+          type: string
+          description: Action to execute
         payload:
           type: object
           additionalProperties: true
-        qos:
+        qos_level:
           type: integer
           enum: [0, 1, 2]
           default: 1
         priority:
-          type: integer
-          minimum: 0
-          maximum: 10
-          default: 5
-        encryption:
-          type: boolean
-          default: true
+          type: string
+          enum: [low, normal, high, critical]
+          default: normal
 
     MessageStatus:
       type: object
       properties:
         message_id:
           type: string
-          format: uuid
         status:
           type: string
-          enum: [queued, routing, delivered, failed]
+          enum: [queued, pending, sent, delivered, failed]
+        recipient_id:
+          type: string
+        action:
+          type: string
         created_at:
           type: string
           format: date-time
-        delivered_at:
+
+    ScenarioActionInput:
+      type: object
+      properties:
+        action:
+          type: string
+          enum: [execute_workflow, evaluate_rule, send_notification, custom_action]
+        parameters:
+          type: object
+          additionalProperties: true
+        wait:
+          type: boolean
+        timeout_seconds:
+          type: integer
+
+    ScenarioTriggerInput:
+      type: object
+      properties:
+        trigger_type:
+          type: string
+          enum: [device_event, schedule, manual, rule_triggered, webhook, system_event]
+        config:
+          type: object
+          additionalProperties: true
+        conditions:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              operator:
+                type: string
+              value:
+                nullable: true
+
+    Scenario:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        enabled:
+          type: boolean
+        triggers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScenarioTriggerInput'
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScenarioActionInput'
+        state:
+          type: string
+          enum: [active, inactive, executing, completed, failed]
+        metadata:
+          type: object
+          additionalProperties: true
+        execution_count:
+          type: integer
+        last_triggered:
           type: string
           format: date-time
+          nullable: true
+        last_result:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ScenarioCreateRequest:
+      type: object
+      required:
+        - name
+      properties:
+        scenario_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+        triggers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScenarioTriggerInput'
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScenarioActionInput'
+        metadata:
+          type: object
+          additionalProperties: true
+
+    ScenarioUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+        triggers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScenarioTriggerInput'
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScenarioActionInput'
+        metadata:
+          type: object
+          additionalProperties: true
+
+    ScenarioListResponse:
+      type: object
+      properties:
+        scenarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scenario'
+        total:
+          type: integer
+
+    ScenarioExecution:
+      type: object
+      properties:
+        id:
+          type: string
+        scenario_id:
+          type: string
+        trigger:
+          type: string
+          enum: [device_event, schedule, manual, rule_triggered, webhook, system_event]
+        state:
+          type: string
+          enum: [active, inactive, executing, completed, failed]
+        trigger_context:
+          type: object
+          additionalProperties: true
+        actions_executed:
+          type: array
+          items:
+            type: object
+            properties:
+              action:
+                type: string
+              parameters:
+                type: object
+                additionalProperties: true
+              result:
+                nullable: true
+              error:
+                type: string
+                nullable: true
+              started_at:
+                type: string
+                format: date-time
+              completed_at:
+                type: string
+                format: date-time
+                nullable: true
         error:
           type: string
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    ScenarioExecutionListResponse:
+      type: object
+      properties:
+        executions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScenarioExecution'
+        total:
+          type: integer
+
+    CleanupScenarioExecutionsRequest:
+      type: object
+      properties:
+        older_than_seconds:
+          type: integer
+
+    CleanupScenarioExecutionsResponse:
+      type: object
+      properties:
+        remaining_executions:
+          type: integer
+        cleaned_at:
+          type: string
+          format: date-time
+
+    RuleCondition:
+      type: object
+      properties:
+        field:
+          type: string
+        operator:
+          type: string
+        value:
+          nullable: true
+        device_id:
+          type: string
+          nullable: true
+
+    RuleAction:
+      type: object
+      properties:
+        action_type:
+          type: string
+          enum: [send_command, update_config, send_notification, trigger_webhook, log_event, execute_rule]
+        device_id:
+          type: string
+          nullable: true
+        parameters:
+          type: object
+          additionalProperties: true
+
+    Rule:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        enabled:
+          type: boolean
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleCondition'
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleAction'
+        condition_mode:
+          type: string
+          enum: [all, any]
+        priority:
+          type: integer
+        cooldown_seconds:
+          type: integer
+          nullable: true
+        metadata:
+          type: object
+          additionalProperties: true
+
+    RuleUpsertRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleCondition'
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleAction'
+        condition_mode:
+          type: string
+          enum: [all, any]
+        priority:
+          type: integer
+        cooldown_seconds:
+          type: integer
+        metadata:
+          type: object
+          additionalProperties: true
+
+    RuleListResponse:
+      type: object
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/Rule'
+        total:
+          type: integer
+
+    RuleStateRequest:
+      type: object
+      required:
+        - enabled
+      properties:
+        enabled:
+          type: boolean
+
+    EvaluateRulesRequest:
+      type: object
+      properties:
+        telemetry:
+          type: object
+          additionalProperties: true
+        device_states:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: true
+        execute_actions:
+          type: boolean
+
+    TriggeredRule:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        priority:
+          type: integer
+        actions_count:
+          type: integer
+
+    EvaluateRulesResponse:
+      type: object
+      properties:
+        evaluated_at:
+          type: string
+          format: date-time
+        total_triggered:
+          type: integer
+        triggered_rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/TriggeredRule'
+        actions_attempted:
+          type: integer
+        actions_failed:
+          type: integer
+        action_errors:
+          type: array
+          items:
+            type: string
+
+    WorkflowStep:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        step_type:
+          type: string
+          enum: [action, condition, delay, parallel, sequential, loop]
+        config:
+          type: object
+          additionalProperties: true
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowStep'
+        condition:
+          type: string
+          nullable: true
+        max_retries:
+          type: integer
+        timeout_seconds:
+          type: integer
+          nullable: true
+        on_error:
+          type: string
+
+    Workflow:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        version:
+          type: string
+        enabled:
+          type: boolean
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowStep'
+        input_schema:
+          type: object
+          additionalProperties: true
+        output_schema:
+          type: object
+          additionalProperties: true
+        metadata:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    WorkflowUpsertRequest:
+      type: object
+      required:
+        - name
+        - steps
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        enabled:
+          type: boolean
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowStep'
+        input_schema:
+          type: object
+          additionalProperties: true
+        output_schema:
+          type: object
+          additionalProperties: true
+        metadata:
+          type: object
+          additionalProperties: true
+
+    WorkflowListResponse:
+      type: object
+      properties:
+        workflows:
+          type: array
+          items:
+            $ref: '#/components/schemas/Workflow'
+        total:
+          type: integer
+
+    WorkflowStateRequest:
+      type: object
+      required:
+        - enabled
+      properties:
+        enabled:
+          type: boolean
+
+    StartWorkflowExecutionRequest:
+      type: object
+      properties:
+        input:
+          type: object
+          additionalProperties: true
+        auto_run:
+          type: boolean
+        max_steps:
+          type: integer
+
+    RunExecutionRequest:
+      type: object
+      properties:
+        max_steps:
+          type: integer
+
+    WorkflowExecutionResponse:
+      type: object
+      properties:
+        execution_id:
+          type: string
+        workflow_id:
+          type: string
+        state:
+          type: string
+          enum: [pending, running, completed, failed, paused, cancelled]
+        current_step_index:
+          type: integer
+        steps_executed:
+          type: integer
+        started_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        error:
+          type: string
+          nullable: true
+
+    WorkflowExecutionListResponse:
+      type: object
+      properties:
+        executions:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowExecutionResponse'
+        total:
+          type: integer
+
+    ExecutionProgressResponse:
+      type: object
+      properties:
+        execution:
+          $ref: '#/components/schemas/WorkflowExecutionResponse'
+        last_step_state:
+          type: string
+
+    CleanupExecutionsRequest:
+      type: object
+      properties:
+        older_than_seconds:
+          type: integer
+
+    CleanupExecutionsResponse:
+      type: object
+      properties:
+        remaining_executions:
+          type: integer
+        cleaned_at:
+          type: string
+          format: date-time
+
+    ScenarioExecuteRequest:
+      type: object
+      properties:
+        scenario_id:
+          type: string
+        scenario_name:
+          type: string
+        description:
+          type: string
+        context:
+          type: object
+          additionalProperties: true
+        auto_create:
+          type: boolean
+          default: true
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScenarioActionInput'
+
+    ScenarioExecuteResponse:
+      type: object
+      properties:
+        scenario_id:
+          type: string
+        execution_id:
+          type: string
+        state:
+          type: string
+        actions_executed:
+          type: integer
+        started_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          nullable: true
+        result:
+          type: string
+          nullable: true
+
+    SystemBackupRequest:
+      type: object
+      properties:
+        include_data:
+          type: boolean
+          default: false
+        max_rows_per_table:
+          type: integer
+          default: 100
+          minimum: 1
+          maximum: 1000
+
+    SystemBackupResponse:
+      type: object
+      properties:
+        backup_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        file_path:
+          type: string
+        include_data:
+          type: boolean
+        max_rows_per_table:
+          type: integer
+        tables:
+          type: array
+          items:
+            type: object
+            properties:
+              table:
+                type: string
+              row_count:
+                type: integer
+              sampled_rows:
+                type: object
+                nullable: true
+        redis_connected:
+          type: boolean
+        nats_connected:
+          type: boolean
+        warnings:
+          type: array
+          items:
+            type: string
 
     HealthStatus:
       type: object

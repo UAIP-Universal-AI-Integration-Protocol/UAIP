@@ -9,5 +9,6 @@ pub mod handlers;
 pub mod health;
 pub mod metrics;
 pub mod middleware;
+pub mod request_context;
 pub mod shutdown;
 pub mod telemetry;

@@ -3,7 +3,7 @@
 use axum::{
     http::StatusCode,
     response::IntoResponse,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -63,28 +63,241 @@ pub fn create_router(state: Arc<AppState>) -> Router {
     Router::new()
         // Health check
         .route("/api/v1/system/health", get(handlers::health_check))
+        .route("/api/v1/system/status", get(handlers::health_check))
+        .route(
+            "/api/v1/system/backup",
+            post(handlers::system::create_system_backup),
+        )
+        .route(
+            "/api/v1/system/health/liveness",
+            get(handlers::health_liveness_json),
+        )
+        .route(
+            "/api/v1/system/health/readiness",
+            get(handlers::health_readiness_json),
+        )
         // Metrics endpoint for Prometheus
         .route("/metrics", get(handlers::metrics::metrics_handler))
+        .route(
+            "/api/v1/system/metrics",
+            get(handlers::metrics::metrics_handler),
+        )
         // Authentication
         .route("/api/v1/auth/login", post(handlers::auth::login))
+        .route("/api/v1/auth/refresh", post(handlers::auth::refresh_token))
+        .route("/api/v1/auth/logout", post(handlers::auth::logout))
         .route("/api/v1/auth/register", post(handlers::auth::register))
-        .route("/api/v1/auth/change-password", post(handlers::auth::change_password))
+        .route(
+            "/api/v1/auth/change-password",
+            post(handlers::auth::change_password),
+        )
+        // Tenant Management
+        .route("/api/v1/tenants", get(handlers::tenants::list_tenants))
+        .route("/api/v1/tenants", post(handlers::tenants::create_tenant))
+        .route("/api/v1/tenants/:id", get(handlers::tenants::get_tenant))
         // User Management
         .route("/api/v1/users", get(handlers::users::list_users))
         .route("/api/v1/users/register", post(handlers::users::create_user))
         .route("/api/v1/users/:id", delete(handlers::users::delete_user))
-        .route("/api/v1/users/:id", axum::routing::put(handlers::users::update_user))
-        .route("/api/v1/users/:id/password", axum::routing::put(handlers::users::admin_reset_password))
-        .route("/api/v1/users/:id/status", post(handlers::users::update_user_status))
+        .route(
+            "/api/v1/users/:id",
+            axum::routing::put(handlers::users::update_user),
+        )
+        .route(
+            "/api/v1/users/:id/password",
+            axum::routing::put(handlers::users::admin_reset_password),
+        )
+        .route(
+            "/api/v1/users/:id/status",
+            post(handlers::users::update_user_status),
+        )
         // Devices
         .route("/api/v1/devices", get(handlers::devices::list_devices))
+        .route("/api/v1/devices", post(handlers::devices::register_device))
+        .route("/api/v1/devices/:id", get(handlers::devices::get_device))
+        .route(
+            "/api/v1/devices/:id",
+            axum::routing::put(handlers::devices::update_device),
+        )
+        .route(
+            "/api/v1/devices/:id",
+            delete(handlers::devices::delete_device),
+        )
         .route(
             "/api/v1/devices/register",
             post(handlers::devices::register_device),
         )
         .route(
+            "/api/v1/devices/register/complete",
+            post(handlers::devices::complete_device_registration),
+        )
+        .route(
             "/api/v1/devices/:id/command",
             post(handlers::devices::send_command),
+        )
+        .route(
+            "/api/v1/devices/:id/config",
+            axum::routing::put(handlers::devices::update_device_config),
+        )
+        .route(
+            "/api/v1/devices/:id/capabilities",
+            get(handlers::devices::get_device_capabilities),
+        )
+        .route(
+            "/api/v1/devices/:id/health",
+            get(handlers::devices::get_device_health),
+        )
+        .route(
+            "/api/v1/devices/:id/status",
+            get(handlers::devices::get_device_status),
+        )
+        .route(
+            "/api/v1/devices/:id/telemetry",
+            get(handlers::devices::get_device_telemetry),
+        )
+        .route(
+            "/api/v1/devices/:id/telemetry",
+            post(handlers::devices::record_device_telemetry),
+        )
+        .route("/api/v1/messages", post(handlers::commands::send_message))
+        .route(
+            "/api/v1/messages/:message_id",
+            get(handlers::commands::get_message_status),
+        )
+        // Scenarios
+        .route(
+            "/api/v1/scenarios",
+            get(handlers::scenarios::list_scenarios),
+        )
+        .route(
+            "/api/v1/scenarios",
+            post(handlers::scenarios::create_scenario),
+        )
+        .route(
+            "/api/v1/scenarios/:scenario_id",
+            get(handlers::scenarios::get_scenario),
+        )
+        .route(
+            "/api/v1/scenarios/:scenario_id",
+            put(handlers::scenarios::update_scenario),
+        )
+        .route(
+            "/api/v1/scenarios/:scenario_id",
+            delete(handlers::scenarios::delete_scenario),
+        )
+        .route(
+            "/api/v1/scenarios/:scenario_id/enable",
+            post(handlers::scenarios::enable_scenario),
+        )
+        .route(
+            "/api/v1/scenarios/:scenario_id/disable",
+            post(handlers::scenarios::disable_scenario),
+        )
+        .route(
+            "/api/v1/scenarios/:scenario_id/executions",
+            get(handlers::scenarios::list_scenario_executions),
+        )
+        .route(
+            "/api/v1/scenarios/executions/:execution_id",
+            get(handlers::scenarios::get_scenario_execution),
+        )
+        .route(
+            "/api/v1/scenarios/executions/cleanup",
+            post(handlers::scenarios::cleanup_scenario_executions),
+        )
+        .route(
+            "/api/v1/scenarios/execute",
+            post(handlers::scenarios::execute_scenario),
+        )
+        // Automation - Rules
+        .route(
+            "/api/v1/automation/rules",
+            post(handlers::automation::create_rule),
+        )
+        .route(
+            "/api/v1/automation/rules",
+            get(handlers::automation::list_rules),
+        )
+        .route(
+            "/api/v1/automation/rules/evaluate",
+            post(handlers::automation::evaluate_rules),
+        )
+        .route(
+            "/api/v1/automation/rules/:rule_id",
+            get(handlers::automation::get_rule),
+        )
+        .route(
+            "/api/v1/automation/rules/:rule_id",
+            put(handlers::automation::update_rule),
+        )
+        .route(
+            "/api/v1/automation/rules/:rule_id",
+            delete(handlers::automation::delete_rule),
+        )
+        .route(
+            "/api/v1/automation/rules/:rule_id/state",
+            post(handlers::automation::set_rule_state),
+        )
+        // Automation - Workflows
+        .route(
+            "/api/v1/automation/workflows",
+            post(handlers::automation::create_workflow),
+        )
+        .route(
+            "/api/v1/automation/workflows",
+            get(handlers::automation::list_workflows),
+        )
+        .route(
+            "/api/v1/automation/workflows/executions",
+            get(handlers::automation::list_workflow_executions),
+        )
+        .route(
+            "/api/v1/automation/workflows/executions/cleanup",
+            post(handlers::automation::cleanup_workflow_executions),
+        )
+        .route(
+            "/api/v1/automation/workflows/executions/:execution_id",
+            get(handlers::automation::get_workflow_execution),
+        )
+        .route(
+            "/api/v1/automation/workflows/executions/:execution_id/next",
+            post(handlers::automation::execute_workflow_next_step),
+        )
+        .route(
+            "/api/v1/automation/workflows/executions/:execution_id/run",
+            post(handlers::automation::run_workflow_execution),
+        )
+        .route(
+            "/api/v1/automation/workflows/executions/:execution_id/pause",
+            post(handlers::automation::pause_workflow_execution),
+        )
+        .route(
+            "/api/v1/automation/workflows/executions/:execution_id/resume",
+            post(handlers::automation::resume_workflow_execution),
+        )
+        .route(
+            "/api/v1/automation/workflows/executions/:execution_id/cancel",
+            post(handlers::automation::cancel_workflow_execution),
+        )
+        .route(
+            "/api/v1/automation/workflows/:workflow_id",
+            get(handlers::automation::get_workflow),
+        )
+        .route(
+            "/api/v1/automation/workflows/:workflow_id",
+            put(handlers::automation::update_workflow),
+        )
+        .route(
+            "/api/v1/automation/workflows/:workflow_id",
+            delete(handlers::automation::delete_workflow),
+        )
+        .route(
+            "/api/v1/automation/workflows/:workflow_id/state",
+            post(handlers::automation::set_workflow_state),
+        )
+        .route(
+            "/api/v1/automation/workflows/:workflow_id/executions",
+            post(handlers::automation::start_workflow_execution),
         )
         // Protocol Adapters
         .route("/api/v1/adapters", get(handlers::adapters::list_adapters))
@@ -139,6 +352,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         )
         // WebSocket
         .route("/ws", get(websocket::ws_handler))
+        .route("/ws/devices", get(websocket::ws_handler))
         .layer(
             ServiceBuilder::new()
                 .layer(TraceLayer::new_for_http())
@@ -162,6 +376,8 @@ pub struct LoginRequest {
     pub client_id: String,
     pub client_secret: Option<String>,
     pub scope: Option<String>,
+    #[serde(default)]
+    pub tenant_id: Option<String>,
 }
 
 /// Registration request
@@ -170,6 +386,10 @@ pub struct RegisterRequest {
     pub name: String,
     pub email: String,
     pub password: String,
+    #[serde(default)]
+    pub tenant_id: Option<String>,
+    #[serde(default)]
+    pub tenant_slug: Option<String>,
 }
 
 /// Login response
@@ -180,12 +400,14 @@ pub struct LoginResponse {
     pub expires_in: u64,
     pub scope: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tenant_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
     pub require_password_change: bool,
 }
 
 /// Device registration request
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceRegistrationRequest {
     pub device_id: String,
     pub device_type: String,
@@ -248,6 +470,7 @@ impl IntoResponse for ApiError {
             uaip_core::error::ErrorCode::AuthenticationFailed => StatusCode::UNAUTHORIZED,
             uaip_core::error::ErrorCode::AuthorizationFailed => StatusCode::FORBIDDEN,
             uaip_core::error::ErrorCode::DeviceNotFound => StatusCode::NOT_FOUND,
+            uaip_core::error::ErrorCode::ResourceNotFound => StatusCode::NOT_FOUND,
             uaip_core::error::ErrorCode::InvalidParameter => StatusCode::BAD_REQUEST,
             uaip_core::error::ErrorCode::RateLimitExceeded => StatusCode::TOO_MANY_REQUESTS,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -297,12 +520,15 @@ mod tests {
 
     #[test]
     fn test_login_request_deserialization() {
-        let json =
-            r#"{"grant_type":"client_credentials","client_id":"test","scope":"device:read"}"#;
+        let json = r#"{"grant_type":"client_credentials","client_id":"test","scope":"device:read","tenant_id":"00000000-0000-0000-0000-000000000001"}"#;
         let request: LoginRequest = serde_json::from_str(json).unwrap();
 
         assert_eq!(request.grant_type, "client_credentials");
         assert_eq!(request.client_id, "test");
         assert_eq!(request.scope, Some("device:read".to_string()));
+        assert_eq!(
+            request.tenant_id,
+            Some("00000000-0000-0000-0000-000000000001".to_string())
+        );
     }
 }

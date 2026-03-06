@@ -153,7 +153,7 @@ impl RbacManager {
                     )))
                 }
             };
-            
+
             // Assuming entity_id is a UUID string
             let entity_uuid = uuid::Uuid::parse_str(entity_id)
                 .map_err(|e| UaipError::InvalidParameter(format!("Invalid entity UUID: {}", e)))?;
@@ -184,20 +184,26 @@ impl RbacManager {
             Ok(())
         }
     }
-    
+
     /// Revoke a role from a user/agent
-    pub async fn revoke_role(&mut self, entity_id: &str, role_name: &str, entity_type: &str) -> Result<()> {
+    pub async fn revoke_role(
+        &mut self,
+        entity_id: &str,
+        role_name: &str,
+        entity_type: &str,
+    ) -> Result<()> {
         if let Some(pool) = &self.pool {
-             let role_record = sqlx::query!("SELECT id FROM roles WHERE name = $1", role_name)
+            let role_record = sqlx::query!("SELECT id FROM roles WHERE name = $1", role_name)
                 .fetch_optional(pool)
                 .await
                 .map_err(|e| UaipError::DatabaseError(e.to_string()))?;
 
-             if let Some(record) = role_record {
-                  let entity_uuid = uuid::Uuid::parse_str(entity_id)
-                    .map_err(|e| UaipError::InvalidParameter(format!("Invalid entity UUID: {}", e)))?;
-                    
-                  sqlx::query!(
+            if let Some(record) = role_record {
+                let entity_uuid = uuid::Uuid::parse_str(entity_id).map_err(|e| {
+                    UaipError::InvalidParameter(format!("Invalid entity UUID: {}", e))
+                })?;
+
+                sqlx::query!(
                     "DELETE FROM entity_roles WHERE entity_id = $1 AND role_id = $2 AND entity_type = $3",
                     entity_uuid,
                     record.id,
@@ -206,10 +212,10 @@ impl RbacManager {
                   .execute(pool)
                   .await
                   .map_err(|e| UaipError::DatabaseError(e.to_string()))?;
-             }
-             Ok(())
+            }
+            Ok(())
         } else {
-             if let Some(roles) = self.assignments.get_mut(entity_id) {
+            if let Some(roles) = self.assignments.get_mut(entity_id) {
                 roles.remove(role_name);
             }
             Ok(())
@@ -223,36 +229,35 @@ impl RbacManager {
             let entity_uuid = uuid::Uuid::parse_str(entity_id)
                 .map_err(|e| UaipError::InvalidParameter(format!("Invalid entity UUID: {}", e)))?;
 
-             // Allow checking either ai_agent or device implicitly or we assume ai_agent primarily
-             // For now, let's try both or rely on the caller passing correct context.
-             // But the signature doesn't take type. Let's start by checking as 'ai_agent' first.
-             let has_perm = sqlx::query!(
+            // Allow checking either ai_agent or device implicitly or we assume ai_agent primarily
+            // For now, let's try both or rely on the caller passing correct context.
+            // But the signature doesn't take type. Let's start by checking as 'ai_agent' first.
+            let has_perm = sqlx::query!(
                 "SELECT has_permission($1, 'ai_agent', $2, $3) as allowed",
                 entity_uuid,
                 permission.resource,
                 permission.action
-             )
-             .fetch_one(pool)
-             .await
-             .map_err(|e| UaipError::DatabaseError(e.to_string()))?;
-             
-             Ok(has_perm.allowed.unwrap_or(false))
+            )
+            .fetch_one(pool)
+            .await
+            .map_err(|e| UaipError::DatabaseError(e.to_string()))?;
 
+            Ok(has_perm.allowed.unwrap_or(false))
         } else {
             // In-memory fallback
             if let Some(role_names) = self.assignments.get(entity_id) {
-               for name in role_names {
-                   if let Some(role) = self.roles.get(name) {
-                       if role.has_permission(permission) {
-                           return Ok(true);
-                       }
-                   }
-               }
+                for name in role_names {
+                    if let Some(role) = self.roles.get(name) {
+                        if role.has_permission(permission) {
+                            return Ok(true);
+                        }
+                    }
+                }
             }
             Ok(false)
         }
     }
-    
+
     /// Check permission from string
     pub async fn check_permission(&self, entity_id: &str, permission_str: &str) -> Result<bool> {
         let permission = Permission::parse(permission_str)?;
@@ -265,4 +270,3 @@ impl Default for RbacManager {
         Self::new()
     }
 }
-

@@ -449,6 +449,11 @@ impl ScenarioEngine {
         self.executions.get(execution_id)
     }
 
+    /// Get execution by ID (mutable)
+    pub fn get_execution_mut(&mut self, execution_id: &str) -> Option<&mut ScenarioExecution> {
+        self.executions.get_mut(execution_id)
+    }
+
     /// Get executions for a scenario
     pub fn get_scenario_executions(&self, scenario_id: &str) -> Vec<&ScenarioExecution> {
         self.executions

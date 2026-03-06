@@ -1,46 +1,48 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { IBM_Plex_Mono, Sora } from "next/font/google";
 import "./globals.css";
+import { ThemeProvider } from "@/components/theme-provider";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const sora = Sora({
   subsets: ["latin"],
+  variable: "--font-sora"
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const plexMono = IBM_Plex_Mono({
   subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-plex-mono"
 });
 
 export const metadata: Metadata = {
-  title: "UAIP Hub",
-  description: "Universal AI Integration Protocol Hub Interface",
+  title: {
+    default: "UAIP | Universal AI Integration Protocol",
+    template: "%s | UAIP"
+  },
+  description:
+    "Enterprise-grade IoT and AI integration platform. Secure devices, route intelligence, and automate workflows at scale.",
+  openGraph: {
+    title: "UAIP Platform",
+    description:
+      "Integrate AI agents with devices through secure APIs, protocol adapters, and real-time orchestration.",
+    type: "website"
+  }
 };
 
-import { AppSidebar, MobileSidebar } from "@/components/app-sidebar";
-
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
-      >
-        <div className="flex h-full min-h-screen">
-          <div className="hidden h-full md:flex md:w-72 md:flex-col md:fixed md:inset-y-0 z-[80]">
-            <AppSidebar />
-          </div>
-          <main className="md:pl-72 flex-1 h-full">
-            <div className="flex items-center p-4 md:hidden border-b mb-4">
-              <MobileSidebar />
-              <span className="font-bold ml-2">UAIP Hub</span>
-            </div>
+    <html lang="en" suppressHydrationWarning>
+      <body className={`${sora.variable} ${plexMono.variable} font-sans antialiased`}>
+        <ThemeProvider
+          attribute="class"
+          defaultTheme="dark"
+          enableSystem
+          disableTransitionOnChange
+        >
+          <div className="relative min-h-screen bg-background overflow-x-hidden selection:bg-primary/30">
             {children}
-          </main>
-        </div>
+          </div>
+        </ThemeProvider>
       </body>
     </html>
   );

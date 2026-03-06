@@ -1,7 +1,7 @@
 //! Device repository (data access layer)
 
 use chrono::{DateTime, Utc};
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
 use crate::models::{CreateDevice, Device, DeviceFilter, DeviceStatus, UpdateDevice};
@@ -136,65 +136,57 @@ impl DeviceRepository {
     /// # Returns
     /// * `Result<Device>` - The updated device or an error
     pub async fn update_device(&self, id: Uuid, update: UpdateDevice) -> UaipResult<Device> {
-        // Build dynamic update query
-        let mut query = String::from("UPDATE devices SET ");
-        let mut bindings = Vec::new();
-        let mut param_count = 1;
+        let mut builder = QueryBuilder::<Postgres>::new("UPDATE devices SET ");
+        let mut updates = builder.separated(", ");
+        let mut has_updates = false;
 
-        if let Some(firmware_version) = &update.firmware_version {
-            query.push_str(&format!("firmware_version = ${}, ", param_count));
-            bindings.push(firmware_version.clone());
-            param_count += 1;
+        if let Some(firmware_version) = update.firmware_version {
+            updates
+                .push("firmware_version = ")
+                .push_bind(firmware_version);
+            has_updates = true;
         }
 
-        if let Some(status) = &update.status {
-            query.push_str(&format!("status = ${}, ", param_count));
-            bindings.push(status.to_string());
-            param_count += 1;
+        if let Some(status) = update.status {
+            updates.push("status = ").push_bind(status.to_string());
+            has_updates = true;
         }
 
-        if let Some(configuration) = &update.configuration {
-            query.push_str(&format!("configuration = ${}, ", param_count));
-            bindings.push(serde_json::to_string(configuration).unwrap());
-            param_count += 1;
+        if let Some(configuration) = update.configuration {
+            updates.push("configuration = ").push_bind(configuration);
+            has_updates = true;
         }
 
-        if let Some(capabilities) = &update.capabilities {
-            query.push_str(&format!("capabilities = ${}, ", param_count));
-            bindings.push(serde_json::to_string(capabilities).unwrap());
-            param_count += 1;
+        if let Some(capabilities) = update.capabilities {
+            updates.push("capabilities = ").push_bind(capabilities);
+            has_updates = true;
         }
 
-        if let Some(metadata) = &update.metadata {
-            query.push_str(&format!("metadata = ${}, ", param_count));
-            bindings.push(serde_json::to_string(metadata).unwrap());
-            param_count += 1;
+        if let Some(metadata) = update.metadata {
+            updates.push("metadata = ").push_bind(metadata);
+            has_updates = true;
         }
 
-        if let Some(certificate_expiry) = &update.certificate_expiry {
-            query.push_str(&format!("certificate_expiry = ${}, ", param_count));
-            bindings.push(certificate_expiry.to_rfc3339());
-            param_count += 1;
+        if let Some(certificate_expiry) = update.certificate_expiry {
+            updates
+                .push("certificate_expiry = ")
+                .push_bind(certificate_expiry);
+            has_updates = true;
         }
 
-        // Remove trailing comma and space
-        if query.ends_with(", ") {
-            query.truncate(query.len() - 2);
-        } else {
-            // No fields to update
+        drop(updates);
+
+        if !has_updates {
             return self.get_device_by_id(id).await;
         }
 
-        query.push_str(&format!(" WHERE id = ${} RETURNING *", param_count));
+        builder
+            .push(" WHERE id = ")
+            .push_bind(id)
+            .push(" RETURNING *");
 
-        // Execute update with dynamic parameters
-        let mut query_builder = sqlx::query_as::<_, Device>(&query);
-        for binding in bindings {
-            query_builder = query_builder.bind(binding);
-        }
-        query_builder = query_builder.bind(id);
-
-        let device = query_builder
+        let device = builder
+            .build_query_as::<Device>()
             .fetch_optional(&self.pool)
             .await
             .map_err(|e| UaipError::DatabaseError(e.to_string()))?
@@ -294,47 +286,50 @@ impl DeviceRepository {
     /// # Returns
     /// * `Result<Vec<Device>>` - List of devices or an error
     pub async fn list_devices(&self, filter: DeviceFilter) -> UaipResult<Vec<Device>> {
-        let mut query = String::from("SELECT * FROM devices WHERE 1=1");
-        let mut bindings: Vec<String> = Vec::new();
-        let mut param_count = 1;
+        let mut builder = QueryBuilder::<Postgres>::new("SELECT * FROM devices");
+        let mut has_where = false;
 
-        if let Some(status) = &filter.status {
-            query.push_str(&format!(" AND status = ${}", param_count));
-            bindings.push(status.to_string());
-            param_count += 1;
+        if let Some(status) = filter.status {
+            if !has_where {
+                builder.push(" WHERE ");
+                has_where = true;
+            } else {
+                builder.push(" AND ");
+            }
+            builder.push("status = ").push_bind(status.to_string());
         }
 
-        if let Some(manufacturer) = &filter.manufacturer {
-            query.push_str(&format!(" AND manufacturer = ${}", param_count));
-            bindings.push(manufacturer.clone());
-            param_count += 1;
+        if let Some(manufacturer) = filter.manufacturer {
+            if !has_where {
+                builder.push(" WHERE ");
+                has_where = true;
+            } else {
+                builder.push(" AND ");
+            }
+            builder.push("manufacturer = ").push_bind(manufacturer);
         }
 
-        if let Some(model) = &filter.model {
-            query.push_str(&format!(" AND model = ${}", param_count));
-            bindings.push(model.clone());
-            param_count += 1;
+        if let Some(model) = filter.model {
+            if !has_where {
+                builder.push(" WHERE ");
+            } else {
+                builder.push(" AND ");
+            }
+            builder.push("model = ").push_bind(model);
         }
 
-        query.push_str(" ORDER BY registered_at DESC");
+        builder.push(" ORDER BY registered_at DESC");
 
         if let Some(limit) = filter.limit {
-            query.push_str(&format!(" LIMIT ${}", param_count));
-            bindings.push(limit.to_string());
-            param_count += 1;
+            builder.push(" LIMIT ").push_bind(limit);
         }
 
         if let Some(offset) = filter.offset {
-            query.push_str(&format!(" OFFSET ${}", param_count));
-            bindings.push(offset.to_string());
+            builder.push(" OFFSET ").push_bind(offset);
         }
 
-        let mut query_builder = sqlx::query_as::<_, Device>(&query);
-        for binding in bindings {
-            query_builder = query_builder.bind(binding);
-        }
-
-        let devices = query_builder
+        let devices = builder
+            .build_query_as::<Device>()
             .fetch_all(&self.pool)
             .await
             .map_err(|e| UaipError::DatabaseError(e.to_string()))?;
@@ -350,33 +345,40 @@ impl DeviceRepository {
     /// # Returns
     /// * `Result<i64>` - Device count or an error
     pub async fn count_devices(&self, filter: DeviceFilter) -> UaipResult<i64> {
-        let mut query = String::from("SELECT COUNT(*) FROM devices WHERE 1=1");
-        let mut bindings: Vec<String> = Vec::new();
-        let mut param_count = 1;
+        let mut builder = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM devices");
+        let mut has_where = false;
 
-        if let Some(status) = &filter.status {
-            query.push_str(&format!(" AND status = ${}", param_count));
-            bindings.push(status.to_string());
-            param_count += 1;
+        if let Some(status) = filter.status {
+            if !has_where {
+                builder.push(" WHERE ");
+                has_where = true;
+            } else {
+                builder.push(" AND ");
+            }
+            builder.push("status = ").push_bind(status.to_string());
         }
 
-        if let Some(manufacturer) = &filter.manufacturer {
-            query.push_str(&format!(" AND manufacturer = ${}", param_count));
-            bindings.push(manufacturer.clone());
-            param_count += 1;
+        if let Some(manufacturer) = filter.manufacturer {
+            if !has_where {
+                builder.push(" WHERE ");
+                has_where = true;
+            } else {
+                builder.push(" AND ");
+            }
+            builder.push("manufacturer = ").push_bind(manufacturer);
         }
 
-        if let Some(model) = &filter.model {
-            query.push_str(&format!(" AND model = ${}", param_count));
-            bindings.push(model.clone());
+        if let Some(model) = filter.model {
+            if !has_where {
+                builder.push(" WHERE ");
+            } else {
+                builder.push(" AND ");
+            }
+            builder.push("model = ").push_bind(model);
         }
 
-        let mut query_builder = sqlx::query(&query);
-        for binding in bindings {
-            query_builder = query_builder.bind(binding);
-        }
-
-        let row = query_builder
+        let row = builder
+            .build()
             .fetch_one(&self.pool)
             .await
             .map_err(|e| UaipError::DatabaseError(e.to_string()))?;
