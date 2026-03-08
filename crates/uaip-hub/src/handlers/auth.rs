@@ -613,6 +613,9 @@ fn build_scopes_for_user(role: &str) -> Vec<String> {
             "admin".to_string(),
             "tenant:admin".to_string(),
             "user:manage".to_string(),
+            "adapter:read".to_string(),
+            "adapter:write".to_string(),
+            "adapter:execute".to_string(),
             "device:read".to_string(),
             "device:write".to_string(),
             "device:execute".to_string(),
@@ -624,6 +627,9 @@ fn build_scopes_for_user(role: &str) -> Vec<String> {
             "ai:write".to_string(),
         ],
         "operator" => vec![
+            "adapter:read".to_string(),
+            "adapter:write".to_string(),
+            "adapter:execute".to_string(),
             "device:read".to_string(),
             "device:write".to_string(),
             "device:execute".to_string(),
@@ -633,6 +639,7 @@ fn build_scopes_for_user(role: &str) -> Vec<String> {
             "ai:read".to_string(),
         ],
         _ => vec![
+            "adapter:read".to_string(),
             "device:read".to_string(),
             "telemetry:read".to_string(),
             "automation:read".to_string(),

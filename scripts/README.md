@@ -419,6 +419,48 @@ RECOMMENDATIONS:
 
 ---
 
+### 7. `demo-discovery.ps1` - MQTT Discovery Demo
+
+**Purpose:** Spin up a local MQTT broker, publish a retained demo device payload, create or reuse a discovery profile, then trigger a scan and print the candidates found by the backend.
+
+**Features:**
+- Starts a local `eclipse-mosquitto` container if needed
+- Reuses an existing tenant-scoped discovery profile by name
+- Publishes a retained MQTT message for deterministic discovery
+- Triggers `/api/v1/discovery/profiles/:id/scan`
+- Polls the run until completion
+- Optionally approves the first candidate into the device registry
+
+**Usage (PowerShell):**
+```powershell
+# With an existing bearer token
+.\scripts\demo-discovery.ps1 -Token $env:UAIP_TOKEN
+
+# Or authenticate directly
+.\scripts\demo-discovery.ps1 -ClientId admin@uaip.io -ClientSecret "<password>"
+
+# Approve the first discovered candidate automatically
+.\scripts\demo-discovery.ps1 -Token $env:UAIP_TOKEN -Approve
+```
+
+**Configuration:**
+- `-ApiBaseUrl` - Backend base URL (default: `http://localhost:8443`)
+- `-Token` - Existing JWT bearer token
+- `-ClientId` / `-ClientSecret` - Credentials used to obtain a token if `-Token` is absent
+- `-BrokerContainer` - Local Mosquitto container name (default: `uaip-discovery-mqtt`)
+- `-BrokerHost` / `-BrokerPort` - MQTT profile endpoint (defaults: `localhost`, `1883`)
+- `-ProfileName` - Discovery profile name to create or reuse
+- `-Topic` - MQTT topic used for the retained demo payload
+- `-Approve` - Approve the first candidate automatically
+- `-ApprovalDeviceId` - Optional forced device ID during approval
+
+**Notes:**
+- Requires Docker for the local broker bootstrap
+- Requires the backend to be running and authenticated discovery access (`device:read`, `device:write`)
+- Designed for local V1 validation of MQTT discovery only
+
+---
+
 ## Best Practices
 
 ### Security

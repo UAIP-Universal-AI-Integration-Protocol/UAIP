@@ -95,6 +95,11 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/tenants", get(handlers::tenants::list_tenants))
         .route("/api/v1/tenants", post(handlers::tenants::create_tenant))
         .route("/api/v1/tenants/:id", get(handlers::tenants::get_tenant))
+        .route("/api/v1/tenants/:id", put(handlers::tenants::update_tenant))
+        .route(
+            "/api/v1/tenants/:id/status",
+            post(handlers::tenants::set_tenant_status),
+        )
         // User Management
         .route("/api/v1/users", get(handlers::users::list_users))
         .route("/api/v1/users/register", post(handlers::users::create_user))
@@ -158,6 +163,63 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/v1/devices/:id/telemetry",
             post(handlers::devices::record_device_telemetry),
+        )
+        // Discovery
+        .route(
+            "/api/v1/discovery/protocols",
+            get(handlers::discovery::list_supported_protocols),
+        )
+        .route(
+            "/api/v1/discovery/profiles",
+            get(handlers::discovery::list_discovery_profiles),
+        )
+        .route(
+            "/api/v1/discovery/profiles",
+            post(handlers::discovery::create_discovery_profile),
+        )
+        .route(
+            "/api/v1/discovery/profiles/:profile_id",
+            get(handlers::discovery::get_discovery_profile),
+        )
+        .route(
+            "/api/v1/discovery/profiles/:profile_id",
+            put(handlers::discovery::update_discovery_profile),
+        )
+        .route(
+            "/api/v1/discovery/profiles/:profile_id",
+            delete(handlers::discovery::delete_discovery_profile),
+        )
+        .route(
+            "/api/v1/discovery/profiles/:profile_id/scan",
+            post(handlers::discovery::start_discovery_scan),
+        )
+        .route(
+            "/api/v1/discovery/runs",
+            get(handlers::discovery::list_discovery_runs),
+        )
+        .route(
+            "/api/v1/discovery/runs/:run_id",
+            get(handlers::discovery::get_discovery_run),
+        )
+        .route(
+            "/api/v1/discovery/runs/:run_id/candidates",
+            get(handlers::discovery::list_run_candidates),
+        )
+        .route(
+            "/api/v1/discovery/candidates",
+            get(handlers::discovery::list_discovery_candidates),
+        )
+        .route(
+            "/api/v1/discovery/candidates/:candidate_id",
+            get(handlers::discovery::get_discovery_candidate),
+        )
+        .route(
+            "/api/v1/discovery/candidates/:candidate_id/approve",
+            post(handlers::discovery::approve_discovery_candidate),
+        )
+        .route(
+            "/api/v1/discovery/candidates/:candidate_id/ignore",
+            post(handlers::discovery::ignore_discovery_candidate),
         )
         .route("/api/v1/messages", post(handlers::commands::send_message))
         .route(
@@ -301,6 +363,48 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         )
         // Protocol Adapters
         .route("/api/v1/adapters", get(handlers::adapters::list_adapters))
+        .route("/api/v1/adapters", post(handlers::adapters::create_adapter))
+        .route(
+            "/api/v1/adapters/catalog",
+            get(handlers::adapters::list_adapter_catalog),
+        )
+        .route("/api/v1/adapters/:id", get(handlers::adapters::get_adapter))
+        .route(
+            "/api/v1/adapters/:id",
+            put(handlers::adapters::update_adapter),
+        )
+        .route(
+            "/api/v1/adapters/:id",
+            delete(handlers::adapters::delete_adapter),
+        )
+        .route(
+            "/api/v1/adapters/:id/test",
+            post(handlers::adapters::test_adapter),
+        )
+        .route(
+            "/api/v1/adapters/:id/activate",
+            post(handlers::adapters::activate_adapter),
+        )
+        .route(
+            "/api/v1/adapters/:id/deactivate",
+            post(handlers::adapters::deactivate_adapter),
+        )
+        .route(
+            "/api/v1/adapters/:id/health",
+            get(handlers::adapters::get_adapter_health),
+        )
+        .route(
+            "/api/v1/adapters/:id/operations",
+            get(handlers::adapters::list_adapter_operation_runs),
+        )
+        .route(
+            "/api/v1/adapters/:id/operations",
+            post(handlers::adapters::run_adapter_operation),
+        )
+        .route(
+            "/api/v1/adapters/:id/operations/:run_id",
+            get(handlers::adapters::get_adapter_operation_run),
+        )
         .route(
             "/api/v1/adapters/http/test",
             post(handlers::adapters::test_http_adapter),
@@ -325,16 +429,133 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/api/v1/adapters/webrtc/offer",
             post(handlers::adapters::create_webrtc_offer),
         )
+        .route(
+            "/api/v1/adapters/mqtt/test",
+            post(handlers::adapters::test_mqtt_adapter),
+        )
+        .route(
+            "/api/v1/adapters/mqtt/publish",
+            post(handlers::adapters::mqtt_publish),
+        )
+        .route(
+            "/api/v1/adapters/mqtt/subscribe-test",
+            post(handlers::adapters::mqtt_subscribe_test),
+        )
+        .route(
+            "/api/v1/adapters/websocket/test",
+            post(handlers::adapters::test_websocket_adapter),
+        )
+        .route(
+            "/api/v1/adapters/websocket/send-message",
+            post(handlers::adapters::websocket_send_message),
+        )
+        .route(
+            "/api/v1/adapters/grpc/test",
+            post(handlers::adapters::test_grpc_adapter),
+        )
+        .route(
+            "/api/v1/adapters/grpc/unary",
+            post(handlers::adapters::grpc_unary_call),
+        )
+        .route(
+            "/api/v1/adapters/coap/test",
+            post(handlers::adapters::test_coap_adapter),
+        )
+        .route(
+            "/api/v1/adapters/coap/request",
+            post(handlers::adapters::coap_request),
+        )
+        .route(
+            "/api/v1/adapters/bacnet/test",
+            post(handlers::adapters::test_bacnet_adapter),
+        )
+        .route(
+            "/api/v1/adapters/bacnet/read-property",
+            post(handlers::adapters::bacnet_read_property),
+        )
+        .route(
+            "/api/v1/adapters/bacnet/write-property",
+            post(handlers::adapters::bacnet_write_property),
+        )
+        .route(
+            "/api/v1/adapters/can/test",
+            post(handlers::adapters::test_can_adapter),
+        )
+        .route(
+            "/api/v1/adapters/can/read-frame",
+            post(handlers::adapters::can_read_frame),
+        )
+        .route(
+            "/api/v1/adapters/can/write-frame",
+            post(handlers::adapters::can_write_frame),
+        )
+        .route(
+            "/api/v1/adapters/kafka/test",
+            post(handlers::adapters::test_kafka_adapter),
+        )
+        .route(
+            "/api/v1/adapters/kafka/publish",
+            post(handlers::adapters::kafka_publish),
+        )
+        .route(
+            "/api/v1/adapters/kafka/metadata",
+            post(handlers::adapters::kafka_fetch_metadata),
+        )
+        .route(
+            "/api/v1/adapters/kafka/consume-test",
+            post(handlers::adapters::kafka_consume_test),
+        )
+        .route(
+            "/api/v1/adapters/amqp/test",
+            post(handlers::adapters::test_amqp_adapter),
+        )
+        .route(
+            "/api/v1/adapters/amqp/publish",
+            post(handlers::adapters::amqp_publish),
+        )
+        .route(
+            "/api/v1/adapters/amqp/declare-test",
+            post(handlers::adapters::amqp_declare_test),
+        )
+        .route(
+            "/api/v1/adapters/amqp/consume-test",
+            post(handlers::adapters::amqp_consume_test),
+        )
         // AI Agents
         .route(
             "/api/v1/ai/agents/register",
             post(handlers::ai::register_ai_agent),
         )
         .route("/api/v1/ai/agents", get(handlers::ai::list_ai_agents))
+        .route("/api/v1/ai/providers", get(handlers::ai::list_providers))
+        .route("/api/v1/ai/providers", post(handlers::ai::create_provider))
+        .route(
+            "/api/v1/ai/providers/:provider_id/test",
+            post(handlers::ai::test_provider),
+        )
+        .route("/api/v1/ai/tools", get(handlers::ai::list_ai_tools))
+        .route("/api/v1/ai/mcp", post(handlers::ai::mcp_endpoint))
+        .route("/api/v1/ai/sessions", get(handlers::ai::list_ai_sessions))
         .route("/api/v1/ai/sessions", post(handlers::ai::create_ai_session))
         .route(
             "/api/v1/ai/sessions/:session_id",
             get(handlers::ai::get_ai_session),
+        )
+        .route(
+            "/api/v1/ai/sessions/:session_id/messages",
+            get(handlers::ai::get_ai_session_messages),
+        )
+        .route(
+            "/api/v1/ai/sessions/:session_id/messages",
+            post(handlers::ai::send_ai_interaction),
+        )
+        .route(
+            "/api/v1/ai/sessions/:session_id/devices",
+            post(handlers::ai::add_device_to_session),
+        )
+        .route(
+            "/api/v1/ai/sessions/:session_id/terminate",
+            post(handlers::ai::terminate_ai_session),
         )
         // Media Management
         .route("/api/v1/media/upload", post(handlers::media::upload_media))

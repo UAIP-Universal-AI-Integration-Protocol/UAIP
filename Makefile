@@ -175,6 +175,11 @@ migrate: ## Run database migrations
 	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/007_password_security.sql
 	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/008_add_agent_fields.sql
 	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/009_split_users_agents.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/010_automation_runtime.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/011_multitenancy_foundation.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/012_ai_runtime_foundation.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/013_adapter_instances.sql
+	docker exec -i uaip-postgres psql -U uaip -d uaip < migrations/014_additional_adapter_kinds.sql
 	@echo "$(GREEN)✓ Migrations complete$(NC)"
 
 db-shell: ## Open PostgreSQL shell

@@ -17,6 +17,12 @@ pub async fn auth_middleware(mut request: Request, next: Next) -> Response {
     let method = request.method().clone();
     let path = request.uri().path().to_string();
 
+    // Browser CORS preflight requests must pass through untouched so CorsLayer
+    // can emit the required Access-Control-* headers.
+    if method == Method::OPTIONS {
+        return next.run(request).await;
+    }
+
     if is_public_route(&method, &path) {
         return next.run(request).await;
     }

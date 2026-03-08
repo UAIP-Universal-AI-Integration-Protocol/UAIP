@@ -3,9 +3,9 @@
 import { motion } from "framer-motion";
 import {
     Activity,
+    Building2,
     Cpu,
     LayoutDashboard,
-    Settings,
     ShieldAlert,
     Terminal,
     Users,
@@ -20,13 +20,13 @@ import { cn } from "@/lib/utils";
 
 const navigation = [
     { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+    { name: "Tenants", href: "/dashboard/tenants", icon: Building2 },
     { name: "Devices", href: "/dashboard/devices", icon: Cpu },
     { name: "AI Agents", href: "/dashboard/agents", icon: Terminal },
     { name: "Activity", href: "/dashboard/activity", icon: Activity },
     { name: "Integrations", href: "/dashboard/integrations", icon: Plug },
     { name: "Users", href: "/dashboard/users", icon: Users },
     { name: "Security", href: "/dashboard/security", icon: ShieldAlert },
-    { name: "Settings", href: "/dashboard/settings", icon: Settings },
 ];
 
 export function Sidebar({ isOpen, setIsOpen }: { isOpen: boolean; setIsOpen: (v: boolean) => void }) {

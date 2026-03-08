@@ -31,6 +31,11 @@ This directory contains SQL migration files for the UAIP Hub database schema.
    - `tenant_memberships` - User-to-tenant role assignments
    - `tenant_id` scoping columns + indexes on core/automation/audit tables
 
+7. **012_ai_runtime_foundation.sql** - AI runtime foundation
+   - `ai_provider_configs` - Tenant-scoped provider/model configuration
+   - `ai_session_messages` - Persisted AI conversation + tool execution history
+   - `ai_sessions` tenant scoping + provider binding metadata
+
 ## Running Migrations
 
 ### Using psql (Docker)

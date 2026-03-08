@@ -20,6 +20,7 @@ services:
       REDIS_URL: redis://:uaip_redis_dev@redis:6379
       NATS_URL: nats://nats:4222
       JWT_SECRET: dev_secret_change_in_production
+      ADAPTERS_ENCRYPTION_KEY: MDEyMzQ1Njc4OUFCQ0RFRjAxMjM0NTY3ODlBQkNERUY=
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: 8443
     volumes:
