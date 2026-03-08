@@ -31,6 +31,7 @@ import api from "@/lib/api"
 import { toast } from "sonner"
 import { AddUserDialog } from "./add-user-dialog"
 import { EditUserDialog } from "./edit-user-dialog"
+import { getApiErrorMessage } from "@/lib/api"
 
 interface User {
     id: string
@@ -72,7 +73,20 @@ export function UsersTab() {
             fetchUsers()
         } catch (error) {
             console.error("Failed to delete user", error)
-            toast.error("Failed to delete user")
+            toast.error(getApiErrorMessage(error, "Failed to delete user"))
+        }
+    }
+
+    const handleStatusToggle = async (user: User) => {
+        try {
+            await api.post(`/api/v1/users/${user.id}/status`, {
+                active: !user.active,
+            })
+            toast.success(`User ${user.active ? "disabled" : "enabled"}`)
+            fetchUsers()
+        } catch (error) {
+            console.error("Failed to update user status", error)
+            toast.error(getApiErrorMessage(error, "Failed to update user status"))
         }
     }
 
@@ -163,6 +177,9 @@ export function UsersTab() {
                             </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => setEditingUser(row.original)}>
                                 Edit User
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleStatusToggle(row.original)}>
+                                {row.original.active ? "Disable User" : "Enable User"}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 className="text-red-600 focus:text-red-600"

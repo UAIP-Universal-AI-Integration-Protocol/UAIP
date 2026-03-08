@@ -1,74 +1,335 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Plug, Zap, Home, Database, Globe, Network, Cpu, Filter } from "lucide-react";
+"use client"
+
+import { useEffect, useState } from "react"
+import { motion, type Variants } from "framer-motion"
+import { Database, Globe, Plug, Radio, RefreshCw, ShieldCheck } from "lucide-react"
+
+import api, { getApiErrorMessage } from "@/lib/api"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Textarea } from "@/components/ui/textarea"
+import { toast } from "sonner"
+import type { AdapterInfo, AdapterListResponse, AdapterTestResponse } from "@/types/api"
 
 export default function IntegrationsPage() {
-    const integrations = [
-        { id: 1, name: "HomeAssistant", type: "Automation", desc: "Connect local smart home devices using the Home Assistant WebSocket API.", icon: Home, color: "text-blue-500", bg: "bg-blue-500/10", installed: true },
-        { id: 2, name: "Redis PubSub", type: "Data Layer", desc: "High-speed message broker for distributed UAIP Hub architectures.", icon: Database, color: "text-red-500", bg: "bg-red-500/10", installed: true },
-        { id: 3, name: "Mosquitto MQTT", type: "IoT Protocol", desc: "Lightweight messaging protocol for small sensors and mobile devices.", icon: Network, color: "text-emerald-500", bg: "bg-emerald-500/10", installed: false },
-        { id: 4, name: "Webhooks", type: "API", desc: "Trigger external web services dynamically from Hub Events.", icon: Globe, color: "text-purple-500", bg: "bg-purple-500/10", installed: false },
-        { id: 5, name: "Ollama Local Inference", type: "AI Engine", desc: "Run LLMs locally natively wrapped as UAIP compatible agents.", icon: Cpu, color: "text-cyan-500", bg: "bg-cyan-500/10", installed: true },
-        { id: 6, name: "OpenAI Connector", type: "AI Engine", desc: "Bridge UAIP with OpenAI's GPT-4 endpoint seamlessly.", icon: Zap, color: "text-foreground", bg: "bg-foreground/10", installed: false },
-    ];
+    const [adapters, setAdapters] = useState<AdapterInfo[]>([])
+    const [isLoading, setIsLoading] = useState(true)
+    const [testResult, setTestResult] = useState<AdapterTestResponse | null>(null)
+    const [rawReadResult, setRawReadResult] = useState("")
+
+    const [httpBaseUrl, setHttpBaseUrl] = useState("https://example.com")
+    const [modbusAddress, setModbusAddress] = useState("127.0.0.1:502")
+    const [modbusUnitId, setModbusUnitId] = useState("1")
+    const [modbusRegisterAddress, setModbusRegisterAddress] = useState("0")
+    const [modbusRegisterCount, setModbusRegisterCount] = useState("4")
+    const [opcuaEndpoint, setOpcuaEndpoint] = useState("opc.tcp://localhost:4840")
+    const [opcuaNodeId, setOpcuaNodeId] = useState("ns=2;s=Demo.Static.Scalar.Double")
+    const [opcuaUsername, setOpcuaUsername] = useState("")
+    const [opcuaPassword, setOpcuaPassword] = useState("")
+
+    const refresh = async () => {
+        setIsLoading(true)
+        try {
+            const response = await api.get<AdapterListResponse>("/api/v1/adapters")
+            setAdapters(response.data.adapters)
+        } catch (error) {
+            setAdapters([])
+            toast.error(getApiErrorMessage(error, "Failed to load adapters"))
+        } finally {
+            setIsLoading(false)
+        }
+    }
+
+    useEffect(() => {
+        refresh()
+    }, [])
+
+    const runHttpTest = async () => {
+        try {
+            const response = await api.post<AdapterTestResponse>("/api/v1/adapters/http/test", {
+                base_url: httpBaseUrl,
+                timeout_seconds: 10,
+                verify_tls: true,
+            })
+            setTestResult(response.data)
+            toast.success("HTTP adapter test completed")
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, "HTTP adapter test failed"))
+        }
+    }
+
+    const runModbusTest = async () => {
+        try {
+            const unitId = Number.parseInt(modbusUnitId, 10)
+            const address = Number.parseInt(modbusRegisterAddress, 10)
+            const count = Number.parseInt(modbusRegisterCount, 10)
+
+            const response = await api.post<AdapterTestResponse>("/api/v1/adapters/modbus/test", {
+                server_address: modbusAddress,
+                unit_id: Number.isFinite(unitId) ? unitId : 1,
+                connection_timeout: 10,
+            })
+            setTestResult(response.data)
+            const readResponse = await api.post<{ values: number[] }>("/api/v1/adapters/modbus/read", {
+                server_address: modbusAddress,
+                unit_id: Number.isFinite(unitId) ? unitId : 1,
+                address: Number.isFinite(address) ? address : 0,
+                count: Number.isFinite(count) ? count : 4,
+            })
+            setRawReadResult(JSON.stringify(readResponse.data, null, 2))
+            toast.success("Modbus adapter test completed")
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, "Modbus adapter test failed"))
+        }
+    }
+
+    const runOpcuaTest = async () => {
+        try {
+            const response = await api.post<AdapterTestResponse>("/api/v1/adapters/opcua/test", {
+                endpoint_url: opcuaEndpoint,
+                username: opcuaUsername || undefined,
+                password: opcuaPassword || undefined,
+            })
+            setTestResult(response.data)
+            const readResponse = await api.post("/api/v1/adapters/opcua/read", {
+                endpoint_url: opcuaEndpoint,
+                node_id: opcuaNodeId,
+                username: opcuaUsername || undefined,
+                password: opcuaPassword || undefined,
+            })
+            setRawReadResult(JSON.stringify(readResponse.data, null, 2))
+            toast.success("OPC UA adapter test completed")
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, "OPC UA adapter test failed"))
+        }
+    }
+
+    const runWebRtcOffer = async () => {
+        try {
+            const response = await api.post<{ sdp_type: string; sdp: string }>("/api/v1/adapters/webrtc/offer", {
+                enable_audio: false,
+                enable_video: false,
+                enable_data_channels: true,
+            })
+            setTestResult({
+                success: true,
+                message: `WebRTC offer created (${response.data.sdp_type})`,
+                details: response.data.sdp.slice(0, 160),
+            })
+            setRawReadResult(response.data.sdp)
+            toast.success("WebRTC offer created")
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, "WebRTC offer failed"))
+        }
+    }
+
+    const containerVariants: Variants = {
+        hidden: { opacity: 0 },
+        show: {
+            opacity: 1,
+            transition: { staggerChildren: 0.1 }
+        }
+    }
+
+    const itemVariants: Variants = {
+        hidden: { opacity: 0, y: 20 },
+        show: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 300, damping: 24 } }
+    }
 
     return (
-        <div className="space-y-6 lg:space-y-8 animate-reveal">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <motion.div
+            initial="hidden"
+            animate="show"
+            variants={containerVariants}
+            className="p-8 space-y-8 bg-background/50 min-h-full"
+        >
+            <motion.div variants={itemVariants} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
-                    <h1 className="text-3xl font-bold tracking-tight mb-2 text-foreground">App Integrations</h1>
-                    <p className="text-muted-foreground text-sm">Discover and install adapters to expand your Hub&apos;s capabilities.</p>
+                    <h1 className="text-4xl font-extrabold tracking-tight mb-2 text-gradient">Integrations</h1>
+                    <p className="text-muted-foreground mt-2">
+                        Live adapter catalog and diagnostic tools wired to `/api/v1/adapters/*`.
+                    </p>
                 </div>
-                <div className="flex gap-2">
-                    <button className="flex items-center gap-2 px-4 py-2 bg-black/5 dark:bg-white/5 border border-border/50 hover:bg-black/10 dark:hover:bg-white/10 rounded-xl transition-all shadow-sm text-sm font-semibold">
-                        <Filter className="w-4 h-4" />
-                        Filters
-                    </button>
-                    <button className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-all shadow-lg shadow-primary/20 text-sm font-semibold">
-                        <Plug className="w-4 h-4" />
-                        Custom Adapter
-                    </button>
-                </div>
-            </div>
+                <Button variant="outline" onClick={refresh} disabled={isLoading}>
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                    Refresh
+                </Button>
+            </motion.div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {integrations.map((app) => (
-                    <Card key={app.id} className="glass-card border-none shadow-sm hover:shadow-md transition-all group overflow-hidden relative">
-                        {/* Decorative background blur on hover */}
-                        <div className={`absolute top-0 right-0 w-32 h-32 ${app.bg} blur-[60px] rounded-full opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none -translate-y-1/2 translate-x-1/2`} />
-
-                        <CardHeader className="pb-4 relative z-10">
-                            <div className="flex items-start justify-between">
-                                <div className={`p-3 rounded-2xl ${app.bg} ${app.color} mb-4 shadow-sm`}>
-                                    <app.icon className="w-6 h-6" />
+            <motion.div variants={itemVariants} className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
+                {adapters.map((adapter) => (
+                    <Card key={adapter.adapter_type} className="h-full">
+                        <CardHeader className="pb-4">
+                            <div className="flex items-center justify-between gap-3">
+                                <div className="p-3 rounded-2xl bg-primary/10 text-primary">
+                                    <Plug className="w-5 h-5" />
                                 </div>
-                                {app.installed && (
-                                    <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-500 text-[10px] uppercase font-bold tracking-wider">
-                                        Installed
-                                    </span>
-                                )}
+                                <Badge variant="outline">{adapter.status}</Badge>
                             </div>
-                            <CardTitle className="text-lg">{app.name}</CardTitle>
-                            <CardDescription className="text-xs font-semibold uppercase tracking-wider mt-1">{app.type}</CardDescription>
+                            <CardTitle className="text-lg">{adapter.name}</CardTitle>
+                            <CardDescription>{adapter.adapter_type}</CardDescription>
                         </CardHeader>
-                        <CardContent className="space-y-6 relative z-10">
-                            <p className="text-sm text-muted-foreground leading-relaxed h-[40px]">
-                                {app.desc}
-                            </p>
-                            <div className="pt-2">
-                                {app.installed ? (
-                                    <div className="flex gap-2">
-                                        <Button variant="secondary" className="w-full rounded-xl">Configure</Button>
-                                        <Button variant="ghost" className="px-3 rounded-xl text-destructive hover:bg-destructive/10 hover:text-destructive">Unlink</Button>
-                                    </div>
-                                ) : (
-                                    <Button className="w-full rounded-xl shadow-lg shadow-primary/20">Install Adapter</Button>
-                                )}
+                        <CardContent className="space-y-4">
+                            <p className="text-sm text-muted-foreground">{adapter.description}</p>
+                            <div className="flex flex-wrap gap-2">
+                                {adapter.supported_operations.map((operation) => (
+                                    <Badge key={operation} variant="secondary">
+                                        {operation}
+                                    </Badge>
+                                ))}
                             </div>
                         </CardContent>
                     </Card>
                 ))}
-            </div>
-        </div>
-    );
+            </motion.div>
+
+            <motion.div variants={itemVariants}>
+                <Tabs defaultValue="http" className="space-y-6">
+                    <TabsList className="bg-black/20 backdrop-blur-md border border-white/5 rounded-xl p-1">
+                        <TabsTrigger value="http">HTTP</TabsTrigger>
+                        <TabsTrigger value="modbus">Modbus</TabsTrigger>
+                        <TabsTrigger value="opcua">OPC UA</TabsTrigger>
+                        <TabsTrigger value="webrtc">WebRTC</TabsTrigger>
+                    </TabsList>
+
+                    <TabsContent value="http">
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>HTTP Adapter Test</CardTitle>
+                                <CardDescription>Runs the backend health check against a remote HTTP base URL.</CardDescription>
+                            </CardHeader>
+                            <CardContent className="grid gap-4">
+                                <div className="grid gap-2">
+                                    <Label htmlFor="http-base-url" className="text-muted-foreground">Base URL</Label>
+                                    <Input className="bg-black/20 backdrop-blur-md rounded-xl h-11 border-white/5" id="http-base-url" value={httpBaseUrl} onChange={(event) => setHttpBaseUrl(event.target.value)} />
+                                </div>
+                                <Button onClick={runHttpTest}>
+                                    <Globe className="mr-2 h-4 w-4" />
+                                    Run HTTP Test
+                                </Button>
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+
+                    <TabsContent value="modbus">
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>Modbus Diagnostics</CardTitle>
+                                <CardDescription>Connection test plus a holding-register read sample.</CardDescription>
+                            </CardHeader>
+                            <CardContent className="grid gap-4">
+                                <div className="grid gap-2">
+                                    <Label htmlFor="modbus-address" className="text-muted-foreground">Server Address</Label>
+                                    <Input className="bg-black/20 backdrop-blur-md rounded-xl h-11 border-white/5" id="modbus-address" value={modbusAddress} onChange={(event) => setModbusAddress(event.target.value)} />
+                                </div>
+                                <div className="grid gap-4 md:grid-cols-3">
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="modbus-unit" className="text-muted-foreground">Unit ID</Label>
+                                        <Input className="bg-black/20 backdrop-blur-md rounded-xl h-11 border-white/5" id="modbus-unit" value={modbusUnitId} onChange={(event) => setModbusUnitId(event.target.value)} />
+                                    </div>
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="modbus-register-address" className="text-muted-foreground">Register Address</Label>
+                                        <Input className="bg-black/20 backdrop-blur-md rounded-xl h-11 border-white/5" id="modbus-register-address" value={modbusRegisterAddress} onChange={(event) => setModbusRegisterAddress(event.target.value)} />
+                                    </div>
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="modbus-register-count" className="text-muted-foreground">Register Count</Label>
+                                        <Input className="bg-black/20 backdrop-blur-md rounded-xl h-11 border-white/5" id="modbus-register-count" value={modbusRegisterCount} onChange={(event) => setModbusRegisterCount(event.target.value)} />
+                                    </div>
+                                </div>
+                                <Button onClick={runModbusTest}>
+                                    <Database className="mr-2 h-4 w-4" />
+                                    Test Modbus
+                                </Button>
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+
+                    <TabsContent value="opcua">
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>OPC UA Diagnostics</CardTitle>
+                                <CardDescription>Backend connectivity check with an optional node read.</CardDescription>
+                            </CardHeader>
+                            <CardContent className="grid gap-4">
+                                <div className="grid gap-2">
+                                    <Label htmlFor="opcua-endpoint" className="text-muted-foreground">Endpoint URL</Label>
+                                    <Input className="bg-black/20 backdrop-blur-md rounded-xl h-11 border-white/5" id="opcua-endpoint" value={opcuaEndpoint} onChange={(event) => setOpcuaEndpoint(event.target.value)} />
+                                </div>
+                                <div className="grid gap-2">
+                                    <Label htmlFor="opcua-node" className="text-muted-foreground">Node ID</Label>
+                                    <Input className="bg-black/20 backdrop-blur-md rounded-xl h-11 border-white/5" id="opcua-node" value={opcuaNodeId} onChange={(event) => setOpcuaNodeId(event.target.value)} />
+                                </div>
+                                <div className="grid gap-4 md:grid-cols-2">
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="opcua-username" className="text-muted-foreground">Username</Label>
+                                        <Input className="bg-black/20 backdrop-blur-md rounded-xl h-11 border-white/5" id="opcua-username" value={opcuaUsername} onChange={(event) => setOpcuaUsername(event.target.value)} />
+                                    </div>
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="opcua-password" className="text-muted-foreground">Password</Label>
+                                        <Input className="bg-black/20 backdrop-blur-md rounded-xl h-11 border-white/5" id="opcua-password" type="password" value={opcuaPassword} onChange={(event) => setOpcuaPassword(event.target.value)} />
+                                    </div>
+                                </div>
+                                <Button onClick={runOpcuaTest}>
+                                    <ShieldCheck className="mr-2 h-4 w-4" />
+                                    Test OPC UA
+                                </Button>
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+
+                    <TabsContent value="webrtc">
+                        <Card>
+                            <CardHeader>
+                                <CardTitle>WebRTC Offer</CardTitle>
+                                <CardDescription>Create an SDP offer via the backend adapter implementation.</CardDescription>
+                            </CardHeader>
+                            <CardContent className="grid gap-4">
+                                <Button onClick={runWebRtcOffer}>
+                                    <Radio className="mr-2 h-4 w-4" />
+                                    Generate Offer
+                                </Button>
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+                </Tabs>
+            </motion.div>
+
+            <motion.div variants={itemVariants} className="grid gap-6 xl:grid-cols-2">
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Last Adapter Result</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2 text-sm">
+                        {testResult ? (
+                            <>
+                                <div className="font-medium">{testResult.message}</div>
+                                <Badge variant={testResult.success ? "default" : "destructive"}>
+                                    {testResult.success ? "success" : "failure"}
+                                </Badge>
+                                {testResult.details ? (
+                                    <p className="text-muted-foreground break-all">{testResult.details}</p>
+                                ) : null}
+                            </>
+                        ) : (
+                            <div className="text-muted-foreground">No adapter test executed yet.</div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Raw Output</CardTitle>
+                        <CardDescription>Payload returned by register, node or offer reads when available.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <Textarea value={rawReadResult} readOnly rows={12} className="bg-black/20 backdrop-blur-md rounded-xl border-white/5 font-mono text-xs resize-none" />
+                    </CardContent>
+                </Card>
+            </motion.div>
+        </motion.div>
+    )
 }

@@ -1,244 +1,357 @@
 "use client"
 
-import * as React from "react"
-import { Send, MoreVertical, Mic, Paperclip, Sparkles } from "lucide-react"
+import { useEffect, useState } from "react"
+import { ArrowLeft, Bot, Cpu, Paperclip, RefreshCw, Send, SquareTerminal, Wrench } from "lucide-react"
 import { useParams, useRouter } from "next/navigation"
 
-import { cn } from "@/lib/utils"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import api, { getApiErrorMessage } from "@/lib/api"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { ScrollArea } from "@/components/ui/scroll-area"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import { toast } from "sonner"
+import type {
+    AddDeviceRequest,
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+    ProviderConfigListResponse,
+    SessionMessageListResponse,
+    SessionMessageRecord,
+    SessionResponse,
+    SuccessResponse,
+} from "@/types/api"
 
-interface Message {
-    id: string
-    role: "user" | "ai"
-    content: string
-    timestamp: Date
+function formatDate(value: string) {
+    return new Date(value).toLocaleString()
 }
 
-export default function AgentChatPage() {
+function formatJson(value: unknown) {
+    return JSON.stringify(value, null, 2)
+}
+
+export default function AgentSessionPage() {
     const params = useParams()
     const router = useRouter()
-    const agentId = params.id as string
+    const sessionId = params.id as string
 
-    const [messages, setMessages] = React.useState<Message[]>([])
-    const [inputValue, setInputValue] = React.useState("")
-    const [isTyping, setIsTyping] = React.useState(false)
-    const scrollRef = React.useRef<HTMLDivElement>(null)
+    const [session, setSession] = useState<SessionResponse | null>(null)
+    const [messages, setMessages] = useState<SessionMessageRecord[]>([])
+    const [providers, setProviders] = useState<ProviderConfigListResponse["providers"]>([])
+    const [isLoading, setIsLoading] = useState(true)
+    const [isSending, setIsSending] = useState(false)
+    const [isAttaching, setIsAttaching] = useState(false)
+    const [isTerminating, setIsTerminating] = useState(false)
+    const [lastCompletion, setLastCompletion] = useState<ChatCompletionResponse | null>(null)
 
-    React.useEffect(() => {
-        setMessages([
-            {
-                id: "1",
-                role: "ai",
-                content: `Connected to agent ${agentId}. How can I assist you?`,
-                timestamp: new Date(),
-            },
-        ])
-    }, [agentId])
+    const [content, setContent] = useState("")
+    const [systemPrompt, setSystemPrompt] = useState("")
+    const [deviceId, setDeviceId] = useState("")
+    const [selectedProviderId, setSelectedProviderId] = useState("")
+    const [toolsEnabled, setToolsEnabled] = useState(true)
 
-    const handleSendMessage = async (event?: React.FormEvent) => {
-        event?.preventDefault()
-        if (!inputValue.trim()) {
-            return
-        }
-
-        const userMessage: Message = {
-            id: Date.now().toString(),
-            role: "user",
-            content: inputValue,
-            timestamp: new Date(),
-        }
-
-        setMessages((prev) => [...prev, userMessage])
-        setInputValue("")
-        setIsTyping(true)
-
+    const refresh = async () => {
+        setIsLoading(true)
         try {
-            await new Promise((resolve) => setTimeout(resolve, 1000))
-            setMessages((prev) => [
-                ...prev,
-                {
-                    id: (Date.now() + 1).toString(),
-                    role: "ai",
-                    content: "I received your message. The backend LLM integration is still being wired, so this placeholder response keeps the chat flow usable for now.",
-                    timestamp: new Date(),
-                },
+            const [sessionResponse, messageResponse, providerResponse] = await Promise.all([
+                api.get<SessionResponse>(`/api/v1/ai/sessions/${sessionId}`),
+                api.get<SessionMessageListResponse>(`/api/v1/ai/sessions/${sessionId}/messages`),
+                api.get<ProviderConfigListResponse>("/api/v1/ai/providers"),
             ])
+
+            setSession(sessionResponse.data)
+            setMessages(messageResponse.data.messages)
+            setProviders(providerResponse.data.providers)
+            setSelectedProviderId((current) => current || sessionResponse.data.provider_config_id || "")
         } catch (error) {
-            console.error("Failed to send message:", error)
-            setMessages((prev) => [
-                ...prev,
-                {
-                    id: (Date.now() + 1).toString(),
-                    role: "ai",
-                    content: "Error: Could not reach the AI Agent. Please check the backend connection.",
-                    timestamp: new Date(),
-                },
-            ])
+            setSession(null)
+            setMessages([])
+            toast.error(getApiErrorMessage(error, "Failed to load AI session"))
         } finally {
-            setIsTyping(false)
+            setIsLoading(false)
         }
     }
 
-    React.useEffect(() => {
-        if (scrollRef.current) {
-            scrollRef.current.scrollIntoView({ behavior: "smooth" })
+    useEffect(() => {
+        refresh()
+    }, [sessionId])
+
+    const handleSend = async () => {
+        if (!content.trim()) {
+            toast.error("Message content is required")
+            return
         }
-    }, [messages, isTyping])
+
+        setIsSending(true)
+        try {
+            const payload: ChatCompletionRequest = {
+                content: content.trim(),
+                provider_config_id: selectedProviderId || undefined,
+                system_prompt: systemPrompt.trim() || undefined,
+                enable_tools: toolsEnabled,
+            }
+
+            const response = await api.post<ChatCompletionResponse>(`/api/v1/ai/sessions/${sessionId}/messages`, payload)
+            setLastCompletion(response.data)
+            setContent("")
+            toast.success("Interaction completed")
+            await refresh()
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, "Failed to send interaction"))
+        } finally {
+            setIsSending(false)
+        }
+    }
+
+    const handleAttachDevice = async () => {
+        if (!deviceId.trim()) {
+            toast.error("Device ID is required")
+            return
+        }
+
+        setIsAttaching(true)
+        try {
+            const payload: AddDeviceRequest = { device_id: deviceId.trim() }
+            const response = await api.post<SuccessResponse>(`/api/v1/ai/sessions/${sessionId}/devices`, payload)
+            toast.success(response.data.message || "Device attached")
+            setDeviceId("")
+            await refresh()
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, "Failed to attach device"))
+        } finally {
+            setIsAttaching(false)
+        }
+    }
+
+    const handleTerminate = async () => {
+        setIsTerminating(true)
+        try {
+            const response = await api.post<SuccessResponse>(`/api/v1/ai/sessions/${sessionId}/terminate`)
+            toast.success(response.data.message || "Session terminated")
+            await refresh()
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, "Failed to terminate session"))
+        } finally {
+            setIsTerminating(false)
+        }
+    }
 
     return (
-        <div className="flex h-[calc(100vh-80px)] md:h-screen flex-col bg-background">
-            <header className="flex h-16 shrink-0 items-center justify-between border-b px-6 bg-card/50 backdrop-blur-md z-10 supports-[backdrop-filter]:bg-background/60">
-                <div className="flex items-center gap-4">
-                    <Button variant="ghost" size="icon" onClick={() => router.back()} className="rounded-full">
-                        <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            width="24"
-                            height="24"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            className="h-5 w-5"
-                        >
-                            <path d="m15 18-6-6 6-6" />
-                        </svg>
+        <div className="container mx-auto space-y-8 px-8 py-10">
+            <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                <div className="flex items-center gap-3">
+                    <Button variant="ghost" size="icon" onClick={() => router.back()}>
+                        <ArrowLeft className="h-5 w-5" />
                     </Button>
-                    <div className="flex items-center gap-3">
-                        <div className="relative">
-                            <Avatar className="h-10 w-10 border border-border">
-                                <AvatarImage src="/placeholder-avatar.jpg" />
-                                <AvatarFallback className="bg-primary/10 text-primary font-semibold">AI</AvatarFallback>
-                            </Avatar>
-                            <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-background bg-emerald-500 ring-1 ring-background"></span>
-                        </div>
-                        <div>
-                            <h3 className="font-semibold leading-none tracking-tight">Agent {agentId}</h3>
-                            <span className="text-xs text-muted-foreground flex items-center gap-1.5 mt-0.5">
-                                <Sparkles className="h-3 w-3 text-emerald-500" />
-                                <span className="font-medium">Active</span>
-                                <span className="text-muted-foreground/50">•</span>
-                                Connected
-                            </span>
-                        </div>
-                    </div>
-                </div>
-                <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="icon" className="rounded-full text-muted-foreground hover:text-foreground">
-                        <MoreVertical className="h-5 w-5" />
-                    </Button>
-                </div>
-            </header>
-
-            <div className="flex-1 overflow-hidden relative">
-                <ScrollArea className="h-full">
-                    <div className="max-w-4xl mx-auto px-4 py-8 space-y-6">
-                        <div className="text-center">
-                            <span className="text-[10px] font-medium text-muted-foreground/70 bg-muted/50 px-3 py-1 rounded-full uppercase tracking-wider">
-                                Today, {new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                            </span>
-                        </div>
-
-                        {messages.map((message) => (
-                            <div
-                                key={message.id}
-                                className={cn(
-                                    "group flex w-full gap-3",
-                                    message.role === "user" ? "flex-row-reverse" : "flex-row"
-                                )}
-                            >
-                                <Avatar className={cn(
-                                    "h-8 w-8 mt-0.5 border border-border/50 shrink-0",
-                                    message.role === "user" ? "hidden" : "block"
-                                )}>
-                                    <AvatarFallback className="bg-gradient-to-br from-indigo-500 to-purple-600 text-white text-[10px] font-bold">AI</AvatarFallback>
-                                </Avatar>
-
-                                <div className={cn(
-                                    "flex flex-col gap-1 min-w-0 max-w-[80%]",
-                                    message.role === "user" ? "items-end" : "items-start"
-                                )}>
-                                    <div
-                                        className={cn(
-                                            "rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-sm break-words",
-                                            message.role === "user"
-                                                ? "bg-primary text-primary-foreground rounded-br-sm"
-                                                : "bg-muted/50 border shadow-sm rounded-bl-sm"
-                                        )}
-                                    >
-                                        {message.content}
-                                    </div>
-                                    <span className={cn(
-                                        "text-[10px] text-muted-foreground/60 px-1 opacity-0 group-hover:opacity-100 transition-opacity",
-                                        message.role === "user" ? "text-right" : "text-left"
-                                    )}>
-                                        {message.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                                    </span>
-                                </div>
-                            </div>
-                        ))}
-
-                        {isTyping && (
-                            <div className="flex w-full gap-3 animate-in fade-in duration-300 slide-in-from-bottom-2">
-                                <Avatar className="h-8 w-8 mt-0.5 border border-border/50 shrink-0">
-                                    <AvatarFallback className="bg-gradient-to-br from-indigo-500 to-purple-600 text-white text-[10px]">AI</AvatarFallback>
-                                </Avatar>
-                                <div className="bg-muted/50 border rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-1.5 shadow-sm">
-                                    <span className="w-1.5 h-1.5 bg-foreground/60 rounded-full animate-bounce [animation-delay:-0.3s]"></span>
-                                    <span className="w-1.5 h-1.5 bg-foreground/60 rounded-full animate-bounce [animation-delay:-0.15s]"></span>
-                                    <span className="w-1.5 h-1.5 bg-foreground/60 rounded-full animate-bounce"></span>
-                                </div>
-                            </div>
-                        )}
-                        <div ref={scrollRef} className="h-4" />
-                    </div>
-                </ScrollArea>
-            </div>
-
-            <div className="p-6 bg-background/80 backdrop-blur-lg border-t z-20">
-                <div className="max-w-4xl mx-auto space-y-3">
-                    <form
-                        onSubmit={handleSendMessage}
-                        className={cn(
-                            "relative flex items-end gap-2 bg-muted/40 p-2 rounded-2xl border border-input shadow-sm transition-all duration-200",
-                            "focus-within:ring-2 focus-within:ring-ring/20 focus-within:border-primary/50 focus-within:bg-background"
-                        )}
-                    >
-                        <Button type="button" variant="ghost" size="icon" className="h-10 w-10 text-muted-foreground hover:text-foreground shrink-0 rounded-xl hover:bg-muted">
-                            <Paperclip className="h-5 w-5" />
-                        </Button>
-                        <Input
-                            value={inputValue}
-                            onChange={(event) => setInputValue(event.target.value)}
-                            placeholder={`Message Agent ${agentId}...`}
-                            className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 min-h-[44px] py-3 text-base placeholder:text-muted-foreground/60"
-                        />
-                        <div className="flex items-center gap-1.5 pb-1 pr-1">
-                            <Button type="button" variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground shrink-0 rounded-lg hover:bg-muted">
-                                <Mic className="h-4.5 w-4.5" />
-                            </Button>
-                            <Button
-                                type="submit"
-                                size="icon"
-                                disabled={!inputValue.trim() || isTyping}
-                                className={cn(
-                                    "h-9 w-9 shrink-0 rounded-xl transition-all duration-200 shadow-sm",
-                                    inputValue.trim() ? "bg-primary text-primary-foreground hover:bg-primary/90" : "bg-muted text-muted-foreground"
-                                )}
-                            >
-                                <Send className="h-4.5 w-4.5" />
-                            </Button>
-                        </div>
-                    </form>
-                    <div className="flex justify-center">
-                        <p className="text-[10px] text-muted-foreground/60 flex items-center gap-1.5">
-                            <Sparkles className="w-3 h-3" /> AI Agents verify critical actions with human supervisors.
+                    <div>
+                        <h2 className="text-3xl font-bold tracking-tight">AI Session</h2>
+                        <p className="text-muted-foreground">
+                            Live runtime view with persisted chat history, provider override, tool execution and device attachment.
                         </p>
                     </div>
+                </div>
+                <div className="flex gap-2">
+                    <Button variant="outline" onClick={refresh} disabled={isLoading}>
+                        <RefreshCw className="mr-2 h-4 w-4" />
+                        Refresh
+                    </Button>
+                    <Button variant="destructive" onClick={handleTerminate} disabled={isTerminating || session?.state === "terminated"}>
+                        <SquareTerminal className="mr-2 h-4 w-4" />
+                        Terminate
+                    </Button>
+                </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                <Card>
+                    <CardHeader className="pb-2">
+                        <CardDescription>Session</CardDescription>
+                        <CardTitle className="break-all text-base">{session?.title || session?.session_id || sessionId}</CardTitle>
+                    </CardHeader>
+                </Card>
+                <Card>
+                    <CardHeader className="pb-2">
+                        <CardDescription>Agent</CardDescription>
+                        <CardTitle className="break-all text-base">{session?.agent_id ?? "-"}</CardTitle>
+                    </CardHeader>
+                </Card>
+                <Card>
+                    <CardHeader className="pb-2">
+                        <CardDescription>State</CardDescription>
+                        <CardTitle>{session?.state ?? "-"}</CardTitle>
+                    </CardHeader>
+                </Card>
+                <Card>
+                    <CardHeader className="pb-2">
+                        <CardDescription>Attached Devices</CardDescription>
+                        <CardTitle>{session?.devices.length ?? 0}</CardTitle>
+                    </CardHeader>
+                </Card>
+            </div>
+
+            <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Conversation</CardTitle>
+                        <CardDescription>Messages are persisted in `/api/v1/ai/sessions/:session_id/messages`.</CardDescription>
+                    </CardHeader>
+                    <CardContent className="grid gap-4">
+                        {messages.length === 0 ? (
+                            <div className="rounded-xl border border-dashed border-white/10 p-6 text-sm text-muted-foreground">
+                                No messages yet. Send the first prompt to start this run.
+                            </div>
+                        ) : (
+                            messages.map((message) => (
+                                <div key={message.id} className="rounded-xl border border-white/5 p-4">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Badge variant="secondary">{message.role}</Badge>
+                                        {message.tool_name ? <Badge variant="outline">{message.tool_name}</Badge> : null}
+                                        <span className="text-xs text-muted-foreground">{formatDate(message.created_at)}</span>
+                                    </div>
+                                    <div className="mt-3 whitespace-pre-wrap text-sm">{message.content}</div>
+                                    {message.tool_calls ? (
+                                        <pre className="mt-3 overflow-x-auto rounded-lg border bg-muted/30 p-3 text-xs">
+                                            {formatJson(message.tool_calls)}
+                                        </pre>
+                                    ) : null}
+                                    {message.tool_results ? (
+                                        <pre className="mt-3 overflow-x-auto rounded-lg border bg-muted/30 p-3 text-xs">
+                                            {formatJson(message.tool_results)}
+                                        </pre>
+                                    ) : null}
+                                </div>
+                            ))
+                        )}
+                    </CardContent>
+                </Card>
+
+                <div className="grid gap-6">
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Send Interaction</CardTitle>
+                            <CardDescription>Route a prompt through the selected provider profile and optional tools.</CardDescription>
+                        </CardHeader>
+                        <CardContent className="grid gap-4">
+                            <div className="grid gap-2">
+                                <Label htmlFor="provider-id" className="text-muted-foreground">Provider Override</Label>
+                                <select
+                                    id="provider-id"
+                                    className="border-input h-11 rounded-xl border border-white/5 bg-black/20 px-3 text-sm"
+                                    value={selectedProviderId}
+                                    onChange={(event) => setSelectedProviderId(event.target.value)}
+                                >
+                                    <option value="">Use session default</option>
+                                    {providers.map((provider) => (
+                                        <option key={provider.id} value={provider.id}>
+                                            {provider.name} ({provider.provider_kind})
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="grid gap-2">
+                                <Label htmlFor="system-prompt" className="text-muted-foreground">System Prompt</Label>
+                                <Textarea
+                                    id="system-prompt"
+                                    className="min-h-24 rounded-xl border-white/5 bg-black/20"
+                                    placeholder="Prioritize safe device actions and explain each automation step."
+                                    value={systemPrompt}
+                                    onChange={(event) => setSystemPrompt(event.target.value)}
+                                />
+                            </div>
+                            <div className="grid gap-2">
+                                <Label htmlFor="content" className="text-muted-foreground">Prompt</Label>
+                                <Textarea
+                                    id="content"
+                                    className="min-h-32 rounded-xl border-white/5 bg-black/20"
+                                    placeholder="Inspect the session devices, summarize the latest telemetry and recommend the next workflow."
+                                    value={content}
+                                    onChange={(event) => setContent(event.target.value)}
+                                />
+                            </div>
+                            <label className="flex items-center gap-3 text-sm text-muted-foreground">
+                                <input
+                                    type="checkbox"
+                                    checked={toolsEnabled}
+                                    onChange={(event) => setToolsEnabled(event.target.checked)}
+                                />
+                                Enable internal tools and automation actions
+                            </label>
+                            <Button onClick={handleSend} disabled={isSending || session?.state === "terminated"}>
+                                <Send className="mr-2 h-4 w-4" />
+                                Send
+                            </Button>
+                        </CardContent>
+                    </Card>
+
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Attach Device</CardTitle>
+                            <CardDescription>Bind a device to the session so tools and agent runs can target it.</CardDescription>
+                        </CardHeader>
+                        <CardContent className="grid gap-4">
+                            <div className="grid gap-2">
+                                <Label htmlFor="device-id" className="text-muted-foreground">Device ID</Label>
+                                <Input
+                                    id="device-id"
+                                    className="h-11 rounded-xl border-white/5 bg-black/20"
+                                    placeholder="device-001"
+                                    value={deviceId}
+                                    onChange={(event) => setDeviceId(event.target.value)}
+                                />
+                            </div>
+                            <Button onClick={handleAttachDevice} disabled={isAttaching || session?.state === "terminated"}>
+                                <Paperclip className="mr-2 h-4 w-4" />
+                                Attach Device
+                            </Button>
+                            <div className="flex flex-wrap gap-2">
+                                {(session?.devices ?? []).map((attachedDeviceId) => (
+                                    <Badge key={attachedDeviceId} variant="secondary">
+                                        {attachedDeviceId}
+                                    </Badge>
+                                ))}
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Runtime Metadata</CardTitle>
+                            <CardDescription>Most recent completion metadata returned by the backend.</CardDescription>
+                        </CardHeader>
+                        <CardContent className="grid gap-4">
+                            {lastCompletion ? (
+                                <>
+                                    <div className="grid gap-3 text-sm">
+                                        <div className="flex items-center gap-2">
+                                            <Bot className="h-4 w-4" />
+                                            <span>{lastCompletion.model}</span>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <Cpu className="h-4 w-4" />
+                                            <span>{lastCompletion.provider_kind}</span>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <Wrench className="h-4 w-4" />
+                                            <span>{lastCompletion.tool_results.length} tool calls</span>
+                                        </div>
+                                    </div>
+                                    <div className="rounded-xl border border-white/5 bg-black/15 p-4 text-sm">
+                                        {lastCompletion.reply}
+                                    </div>
+                                    {lastCompletion.tool_results.length > 0 ? (
+                                        <pre className="overflow-x-auto rounded-lg border bg-muted/30 p-3 text-xs">
+                                            {formatJson(lastCompletion.tool_results)}
+                                        </pre>
+                                    ) : null}
+                                </>
+                            ) : (
+                                <div className="text-sm text-muted-foreground">
+                                    No completion metadata captured yet for this page session.
+                                </div>
+                            )}
+                        </CardContent>
+                    </Card>
                 </div>
             </div>
         </div>

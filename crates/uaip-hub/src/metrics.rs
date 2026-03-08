@@ -142,6 +142,22 @@ lazy_static! {
         &["resource"]
     )
     .unwrap();
+
+    /// Adapter operation totals
+    pub static ref ADAPTER_OPERATIONS_TOTAL: CounterVec = register_counter_vec!(
+        "uaip_adapter_operations_total",
+        "Total number of adapter operations",
+        &["adapter_kind", "operation_kind", "status"]
+    )
+    .unwrap();
+
+    /// Adapter connection tests
+    pub static ref ADAPTER_TESTS_TOTAL: CounterVec = register_counter_vec!(
+        "uaip_adapter_tests_total",
+        "Total number of adapter test executions",
+        &["adapter_kind", "status"]
+    )
+    .unwrap();
 }
 
 /// Metrics helper functions
@@ -213,6 +229,20 @@ impl Metrics {
     pub fn record_routing_error(error_type: &str) {
         MESSAGE_ROUTING_ERRORS
             .with_label_values(&[error_type])
+            .inc();
+    }
+
+    /// Record adapter operation execution
+    pub fn record_adapter_operation(adapter_kind: &str, operation_kind: &str, status: &str) {
+        ADAPTER_OPERATIONS_TOTAL
+            .with_label_values(&[adapter_kind, operation_kind, status])
+            .inc();
+    }
+
+    /// Record adapter connectivity test
+    pub fn record_adapter_test(adapter_kind: &str, status: &str) {
+        ADAPTER_TESTS_TOTAL
+            .with_label_values(&[adapter_kind, status])
             .inc();
     }
 

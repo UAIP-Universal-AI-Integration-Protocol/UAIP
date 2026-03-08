@@ -248,6 +248,39 @@ impl HttpAdapter {
         self.execute_with_retry(request).await
     }
 
+    /// Send a generic JSON request and return a structured JSON response.
+    pub async fn request_json(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+        headers: std::collections::HashMap<String, String>,
+    ) -> Result<serde_json::Value> {
+        let mut request = self.build_request(method, path);
+
+        for (key, value) in headers {
+            request = request.header(&key, &value);
+        }
+
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+
+        let response = self.execute_with_retry(request).await?;
+        let status = response.status().as_u16();
+        let text = response.text().await.map_err(|e| {
+            UaipError::ConnectionError(format!("Failed to read response body: {}", e))
+        })?;
+
+        let parsed_body = serde_json::from_str::<serde_json::Value>(&text)
+            .unwrap_or_else(|_| serde_json::Value::String(text));
+
+        Ok(serde_json::json!({
+            "status": status,
+            "body": parsed_body
+        }))
+    }
+
     /// Send a UAIP message via HTTP POST
     pub async fn send_uaip_message(&self, path: &str, message: &UaipMessage) -> Result<Response> {
         self.post_json(path, message).await

@@ -10,6 +10,7 @@ pub mod auth;
 pub mod automation;
 pub mod commands;
 pub mod devices;
+pub mod discovery;
 pub mod media;
 pub mod metrics;
 pub mod scenarios;

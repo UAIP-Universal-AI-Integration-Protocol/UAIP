@@ -39,14 +39,20 @@ servers:
 tags:
   - name: Authentication
     description: User and device authentication endpoints
+  - name: Tenants
+    description: Multi-tenant workspace management
   - name: Devices
     description: Device registration, discovery, and management
+  - name: Discovery
+    description: Tenant-scoped network discovery profiles, runs and candidates
   - name: Messages
     description: Message routing and delivery
   - name: Scenarios
     description: Scenario orchestration and execution
   - name: Automation
     description: Automation rules and workflow orchestration
+  - name: AI
+    description: AI agents, provider configuration, session runtime, tools and MCP
   - name: System
     description: System health, metrics, and monitoring
   - name: WebSocket
@@ -168,6 +174,257 @@ paths:
                     type: boolean
                   message:
                     type: string
+
+  /api/v1/tenants:
+    get:
+      tags:
+        - Tenants
+      summary: List tenants
+      description: List all tenants for administrators, or only the caller's tenant for tenant-scoped clients.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Tenant list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenants:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        slug:
+                          type: string
+                        name:
+                          type: string
+                        status:
+                          type: string
+                          enum: [active, suspended, archived]
+                        settings:
+                          type: object
+                        created_at:
+                          type: string
+                          format: date-time
+                  total:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - Tenants
+      summary: Create tenant
+      description: Create a new tenant workspace. Requires administrator privileges and `tenant:write`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - slug
+                - name
+              properties:
+                slug:
+                  type: string
+                  example: acme-industries
+                name:
+                  type: string
+                  example: Acme Industries
+                settings:
+                  type: object
+      responses:
+        '200':
+          description: Tenant created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  slug:
+                    type: string
+                  name:
+                    type: string
+                  status:
+                    type: string
+                    enum: [active, suspended, archived]
+                  settings:
+                    type: object
+                  created_at:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/tenants/{id}:
+    get:
+      tags:
+        - Tenants
+      summary: Get tenant
+      description: Retrieve a tenant by ID. Non-administrators may only access their own tenant.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Tenant details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  slug:
+                    type: string
+                  name:
+                    type: string
+                  status:
+                    type: string
+                    enum: [active, suspended, archived]
+                  settings:
+                    type: object
+                  created_at:
+                    type: string
+                    format: date-time
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+        - Tenants
+      summary: Update tenant
+      description: Update tenant slug, display name, or settings. Non-administrators may only update their own tenant.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                slug:
+                  type: string
+                name:
+                  type: string
+                settings:
+                  type: object
+      responses:
+        '200':
+          description: Tenant updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  slug:
+                    type: string
+                  name:
+                    type: string
+                  status:
+                    type: string
+                    enum: [active, suspended, archived]
+                  settings:
+                    type: object
+                  created_at:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/tenants/{id}/status:
+    post:
+      tags:
+        - Tenants
+      summary: Change tenant status
+      description: Update tenant lifecycle status. Requires administrator privileges and `tenant:write`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum: [active, suspended, archived]
+      responses:
+        '200':
+          description: Tenant status updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  slug:
+                    type: string
+                  name:
+                    type: string
+                  status:
+                    type: string
+                    enum: [active, suspended, archived]
+                  settings:
+                    type: object
+                  created_at:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /api/v1/devices:
     get:
@@ -547,6 +804,337 @@ paths:
                     type: string
                   received_at:
                     type: string
+
+  /api/v1/discovery/protocols:
+    get:
+      tags:
+        - Discovery
+      summary: List discovery protocols
+      description: Return supported discovery protocols and their current maturity level.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Discovery protocol catalog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryProtocolListResponse'
+
+  /api/v1/discovery/profiles:
+    get:
+      tags:
+        - Discovery
+      summary: List discovery profiles
+      description: List tenant-scoped discovery profiles for manual network scans.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Discovery profile list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryProfileListResponse'
+    post:
+      tags:
+        - Discovery
+      summary: Create discovery profile
+      description: Create a tenant-scoped MQTT or Modbus discovery profile.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiscoveryProfileUpsertRequest'
+      responses:
+        '200':
+          description: Discovery profile created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/v1/discovery/profiles/{profile_id}:
+    get:
+      tags:
+        - Discovery
+      summary: Get discovery profile
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: profile_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Discovery profile details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryProfile'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+        - Discovery
+      summary: Update discovery profile
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: profile_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiscoveryProfileUpdateRequest'
+      responses:
+        '200':
+          description: Discovery profile updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryProfile'
+    delete:
+      tags:
+        - Discovery
+      summary: Delete discovery profile
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: profile_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Discovery profile deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /api/v1/discovery/profiles/{profile_id}/scan:
+    post:
+      tags:
+        - Discovery
+      summary: Start discovery scan
+      description: Queue a tenant-scoped manual discovery run for a specific profile.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: profile_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Discovery scan queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryScanDispatchResponse'
+
+  /api/v1/discovery/runs:
+    get:
+      tags:
+        - Discovery
+      summary: List discovery runs
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: profile_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Discovery run list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryRunListResponse'
+
+  /api/v1/discovery/runs/{run_id}:
+    get:
+      tags:
+        - Discovery
+      summary: Get discovery run
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Discovery run details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryRun'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/discovery/runs/{run_id}/candidates:
+    get:
+      tags:
+        - Discovery
+      summary: List candidates for a run
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Discovery candidate list for a run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryCandidateListResponse'
+
+  /api/v1/discovery/candidates:
+    get:
+      tags:
+        - Discovery
+      summary: List discovery candidates
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: run_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: profile_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: protocol
+          in: query
+          schema:
+            type: string
+            enum: [mqtt, modbus, opcua, mdns, upnp]
+        - name: approval_state
+          in: query
+          schema:
+            type: string
+            enum: [new, approved, ignored, registered, duplicate, error]
+      responses:
+        '200':
+          description: Discovery candidate list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryCandidateListResponse'
+
+  /api/v1/discovery/candidates/{candidate_id}:
+    get:
+      tags:
+        - Discovery
+      summary: Get discovery candidate
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: candidate_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Discovery candidate details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryCandidate'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/discovery/candidates/{candidate_id}/approve:
+    post:
+      tags:
+        - Discovery
+      summary: Approve discovery candidate
+      description: Create or link a device registry entry from a discovered candidate.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: candidate_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveDiscoveryCandidateRequest'
+      responses:
+        '200':
+          description: Candidate approved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryApprovalResult'
+
+  /api/v1/discovery/candidates/{candidate_id}/ignore:
+    post:
+      tags:
+        - Discovery
+      summary: Ignore discovery candidate
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: candidate_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Candidate ignored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidate:
+                    $ref: '#/components/schemas/DiscoveryCandidate'
 
   /api/v1/messages:
     post:
@@ -1269,6 +1857,740 @@ paths:
               schema:
                 $ref: '#/components/schemas/WorkflowExecutionResponse'
 
+  /api/v1/ai/agents:
+    get:
+      tags:
+        - AI
+      summary: List AI agents
+      description: List tenant-scoped AI principals available for session execution.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: AI agent list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agents:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        client_id:
+                          type: string
+                        name:
+                          type: string
+                        agent_type:
+                          type: string
+                          enum: [conversational, automation, monitoring, control, diagnostic, predictive, multi_purpose, custom]
+                        version:
+                          type: string
+                        provider:
+                          type: string
+                        scopes:
+                          type: array
+                          items:
+                            type: string
+                        active:
+                          type: boolean
+                        registered_at:
+                          type: string
+                          format: date-time
+                  total:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/ai/agents/register:
+    post:
+      tags:
+        - AI
+      summary: Register AI agent
+      description: Create a tenant-scoped AI principal and return its client credentials once.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - agent_type
+              properties:
+                name:
+                  type: string
+                agent_type:
+                  type: string
+                  enum: [conversational, automation, monitoring, control, diagnostic, predictive, multi_purpose, custom]
+                version:
+                  type: string
+                provider:
+                  type: string
+                client_id:
+                  type: string
+                client_secret:
+                  type: string
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                metadata:
+                  type: object
+      responses:
+        '200':
+          description: Agent registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  client_id:
+                    type: string
+                  client_secret:
+                    type: string
+                  name:
+                    type: string
+                  agent_type:
+                    type: string
+                  version:
+                    type: string
+                  provider:
+                    type: string
+                  scopes:
+                    type: array
+                    items:
+                      type: string
+                  config:
+                    type: object
+                  registered_at:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/ai/providers:
+    get:
+      tags:
+        - AI
+      summary: List AI providers
+      description: List tenant-scoped provider configurations available to the AI runtime.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Provider configuration list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  providers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        tenant_id:
+                          type: string
+                          format: uuid
+                        name:
+                          type: string
+                        provider_kind:
+                          type: string
+                          enum: [mock, openai_compatible, anthropic, ollama]
+                        base_url:
+                          type: string
+                          nullable: true
+                        model:
+                          type: string
+                        api_key_env:
+                          type: string
+                          nullable: true
+                        system_prompt:
+                          type: string
+                          nullable: true
+                        headers:
+                          type: object
+                        config:
+                          type: object
+                        enabled:
+                          type: boolean
+                        created_at:
+                          type: string
+                          format: date-time
+                        updated_at:
+                          type: string
+                          format: date-time
+                  total:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - AI
+      summary: Create AI provider
+      description: Register a provider configuration for mock, local or remote model execution.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - provider_kind
+                - model
+              properties:
+                name:
+                  type: string
+                provider_kind:
+                  type: string
+                  enum: [mock, openai_compatible, anthropic, ollama]
+                model:
+                  type: string
+                base_url:
+                  type: string
+                api_key_env:
+                  type: string
+                system_prompt:
+                  type: string
+                headers:
+                  type: object
+                  additionalProperties:
+                    type: string
+                config:
+                  type: object
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Provider created
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/ai/providers/{provider_id}/test:
+    post:
+      tags:
+        - AI
+      summary: Test AI provider
+      description: Validate runtime connectivity for a specific provider configuration.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Provider test result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  provider_config_id:
+                    type: string
+                    format: uuid
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/ai/tools:
+    get:
+      tags:
+        - AI
+      summary: List internal tools
+      description: Return the internal tool catalog exposed to AI runs and MCP.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Tool catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tools:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        description:
+                          type: string
+                        input_schema:
+                          type: object
+                  total:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/ai/sessions:
+    get:
+      tags:
+        - AI
+      summary: List AI sessions
+      description: List tenant-scoped AI runtime sessions.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Session list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        session_id:
+                          type: string
+                          format: uuid
+                        agent_id:
+                          type: string
+                          format: uuid
+                        state:
+                          type: string
+                        started_at:
+                          type: string
+                          format: date-time
+                        devices:
+                          type: array
+                          items:
+                            type: string
+                        title:
+                          type: string
+                          nullable: true
+                        provider_config_id:
+                          type: string
+                          format: uuid
+                          nullable: true
+                  total:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - AI
+      summary: Create AI session
+      description: Start a new AI runtime session for a registered agent.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - agent_id
+              properties:
+                agent_id:
+                  type: string
+                  format: uuid
+                provider_config_id:
+                  type: string
+                  format: uuid
+                title:
+                  type: string
+      responses:
+        '200':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session_id:
+                    type: string
+                    format: uuid
+                  agent_id:
+                    type: string
+                    format: uuid
+                  state:
+                    type: string
+                  started_at:
+                    type: string
+                    format: date-time
+                  devices:
+                    type: array
+                    items:
+                      type: string
+                  title:
+                    type: string
+                    nullable: true
+                  provider_config_id:
+                    type: string
+                    format: uuid
+                    nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/ai/sessions/{session_id}:
+    get:
+      tags:
+        - AI
+      summary: Get AI session
+      description: Retrieve a single AI session with attached devices.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Session detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session_id:
+                    type: string
+                    format: uuid
+                  agent_id:
+                    type: string
+                    format: uuid
+                  state:
+                    type: string
+                  started_at:
+                    type: string
+                    format: date-time
+                  devices:
+                    type: array
+                    items:
+                      type: string
+                  title:
+                    type: string
+                    nullable: true
+                  provider_config_id:
+                    type: string
+                    format: uuid
+                    nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/ai/sessions/{session_id}/messages:
+    get:
+      tags:
+        - AI
+      summary: List AI session messages
+      description: Return persisted user, assistant and tool messages for a session.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Session messages
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messages:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        session_id:
+                          type: string
+                          format: uuid
+                        role:
+                          type: string
+                        content:
+                          type: string
+                        tool_name:
+                          type: string
+                          nullable: true
+                        tool_calls:
+                          type: object
+                          nullable: true
+                        tool_results:
+                          type: object
+                          nullable: true
+                        provider_response:
+                          type: object
+                          nullable: true
+                        created_at:
+                          type: string
+                          format: date-time
+                  total:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - AI
+      summary: Send AI interaction
+      description: Execute one chat/runtime turn against the configured provider and tool runtime.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - content
+              properties:
+                content:
+                  type: string
+                provider_config_id:
+                  type: string
+                  format: uuid
+                system_prompt:
+                  type: string
+                enable_tools:
+                  type: boolean
+                max_tool_rounds:
+                  type: integer
+                  minimum: 0
+                  maximum: 10
+      responses:
+        '200':
+          description: Interaction completed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session_id:
+                    type: string
+                    format: uuid
+                  assistant_message_id:
+                    type: string
+                    format: uuid
+                  provider_config_id:
+                    type: string
+                    format: uuid
+                  provider_kind:
+                    type: string
+                    enum: [mock, openai_compatible, anthropic, ollama]
+                  model:
+                    type: string
+                  reply:
+                    type: string
+                  tool_results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        arguments:
+                          type: object
+                        result:
+                          type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/ai/sessions/{session_id}/devices:
+    post:
+      tags:
+        - AI
+      summary: Attach device to AI session
+      description: Associate a device with an existing AI session.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - device_id
+              properties:
+                device_id:
+                  type: string
+      responses:
+        '200':
+          description: Device attached
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/ai/sessions/{session_id}/terminate:
+    post:
+      tags:
+        - AI
+      summary: Terminate AI session
+      description: Mark an AI session as terminated and prevent further runtime execution.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Session terminated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/ai/mcp:
+    post:
+      tags:
+        - AI
+      summary: MCP JSON-RPC endpoint
+      description: Invoke the UAIP MCP endpoint for tool listing and tool execution.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - jsonrpc
+                - method
+              properties:
+                jsonrpc:
+                  type: string
+                  example: "2.0"
+                id:
+                  type: string
+                  nullable: true
+                method:
+                  type: string
+                  example: tools/list
+                params:
+                  type: object
+      responses:
+        '200':
+          description: MCP response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jsonrpc:
+                    type: string
+                  id:
+                    type: string
+                    nullable: true
+                  result:
+                    type: object
+                    nullable: true
+                  error:
+                    type: object
+                    nullable: true
+                    properties:
+                      code:
+                        type: integer
+                      message:
+                        type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /api/v1/system/health:
     get:
       tags:
@@ -1634,6 +2956,261 @@ components:
         queued_at:
           type: string
           format: date-time
+
+    DiscoveryProtocolDescriptor:
+      type: object
+      properties:
+        protocol:
+          type: string
+          enum: [mqtt, modbus, opcua, mdns, upnp]
+        available:
+          type: boolean
+        maturity:
+          type: string
+        description:
+          type: string
+
+    DiscoveryProtocolListResponse:
+      type: object
+      properties:
+        protocols:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiscoveryProtocolDescriptor'
+        total:
+          type: integer
+
+    DiscoveryProfile:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        protocol:
+          type: string
+          enum: [mqtt, modbus, opcua, mdns, upnp]
+        enabled:
+          type: boolean
+        config:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        last_run_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    DiscoveryProfileUpsertRequest:
+      type: object
+      required: [name, protocol, config]
+      properties:
+        name:
+          type: string
+        protocol:
+          type: string
+          enum: [mqtt, modbus]
+        enabled:
+          type: boolean
+          default: true
+        config:
+          type: object
+          additionalProperties: true
+
+    DiscoveryProfileUpdateRequest:
+      type: object
+      required: [name, enabled, config]
+      properties:
+        name:
+          type: string
+        enabled:
+          type: boolean
+        config:
+          type: object
+          additionalProperties: true
+
+    DiscoveryProfileListResponse:
+      type: object
+      properties:
+        profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiscoveryProfile'
+        total:
+          type: integer
+
+    DiscoveryRun:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        profile_id:
+          type: string
+          format: uuid
+        protocol:
+          type: string
+          enum: [mqtt, modbus, opcua, mdns, upnp]
+        state:
+          type: string
+          enum: [queued, running, completed, failed, cancelled]
+        requested_by:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        summary:
+          type: object
+          additionalProperties: true
+        error:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    DiscoveryRunListResponse:
+      type: object
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiscoveryRun'
+        total:
+          type: integer
+
+    DiscoveryScanDispatchResponse:
+      type: object
+      properties:
+        run:
+          $ref: '#/components/schemas/DiscoveryRun'
+
+    DiscoveryCandidate:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        profile_id:
+          type: string
+          format: uuid
+        run_id:
+          type: string
+          format: uuid
+        protocol:
+          type: string
+          enum: [mqtt, modbus, opcua, mdns, upnp]
+        dedupe_key:
+          type: string
+        display_name:
+          type: string
+        endpoint:
+          type: object
+          additionalProperties: true
+        identity:
+          type: object
+          additionalProperties: true
+        capabilities:
+          oneOf:
+            - type: array
+              items:
+                type: string
+            - type: object
+              additionalProperties: true
+        metadata:
+          type: object
+          additionalProperties: true
+        raw_payload:
+          nullable: true
+        confidence:
+          type: number
+          format: double
+        approval_state:
+          type: string
+          enum: [new, approved, ignored, registered, duplicate, error]
+        device_id:
+          type: string
+          nullable: true
+        first_seen_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+
+    DiscoveryCandidateListResponse:
+      type: object
+      properties:
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiscoveryCandidate'
+        total:
+          type: integer
+
+    ApproveDiscoveryCandidateRequest:
+      type: object
+      properties:
+        device_id:
+          type: string
+        name:
+          type: string
+        device_type:
+          type: string
+        merge_metadata:
+          type: object
+          additionalProperties: true
+        initial_configuration:
+          type: object
+          additionalProperties: true
+
+    RegisteredDiscoveryDevice:
+      type: object
+      properties:
+        device_id:
+          type: string
+        name:
+          type: string
+        device_type:
+          type: string
+        status:
+          type: string
+        last_seen:
+          type: string
+          format: date-time
+          nullable: true
+
+    DiscoveryApprovalResult:
+      type: object
+      properties:
+        candidate:
+          $ref: '#/components/schemas/DiscoveryCandidate'
+        device:
+          $ref: '#/components/schemas/RegisteredDiscoveryDevice'
+        created:
+          type: boolean
+        duplicate:
+          type: boolean
 
     Message:
       type: object

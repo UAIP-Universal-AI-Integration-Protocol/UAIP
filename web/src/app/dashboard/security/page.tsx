@@ -1,153 +1,239 @@
 "use client"
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useEffect, useState } from "react"
+import { motion, type Variants } from "framer-motion"
+import { DatabaseBackup, RefreshCw, ShieldCheck, Users } from "lucide-react"
+
+import api, { getApiErrorMessage } from "@/lib/api"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { ShieldCheck, Lock, FileKey, History, AlertOctagon } from "lucide-react"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
+import { toast } from "sonner"
+import type { BackupResponse, HealthCheckResponse, UserInfo, UserListResponse } from "@/types/api"
 
 export default function SecurityPage() {
-    return (
-        <div className="container mx-auto py-10 px-10">
-            <div className="flex items-center justify-between space-y-2 mb-8">
-                <div>
-                    <h2 className="text-3xl font-bold tracking-tight">Security Center</h2>
-                    <p className="text-muted-foreground">Manage certificates, access control, and audit logs.</p>
-                </div>
-                <div className="flex items-center space-x-2">
-                    <Badge variant="outline" className="text-emerald-500 bg-emerald-500/10 border-emerald-500/20 px-3 py-1">
-                        <ShieldCheck className="w-4 h-4 mr-2" /> System Secure
-                    </Badge>
-                </div>
-            </div>
+    const [health, setHealth] = useState<HealthCheckResponse | null>(null)
+    const [users, setUsers] = useState<UserInfo[]>([])
+    const [backup, setBackup] = useState<BackupResponse | null>(null)
+    const [includeData, setIncludeData] = useState(false)
+    const [maxRows, setMaxRows] = useState("100")
+    const [isLoading, setIsLoading] = useState(true)
+    const [isSubmitting, setIsSubmitting] = useState(false)
 
-            <Tabs defaultValue="certificates" className="space-y-4">
-                <TabsList>
-                    <TabsTrigger value="certificates">Certificates</TabsTrigger>
-                    <TabsTrigger value="access">Access Control</TabsTrigger>
-                    <TabsTrigger value="audit">Audit Logs</TabsTrigger>
-                </TabsList>
-                <TabsContent value="certificates" className="space-y-4">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Active Certificates</CardTitle>
-                            <CardDescription>
-                                Manage device and client certificates.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="space-y-4">
-                                {[
-                                    { id: "cert_8x92", subject: "SmartCam-3000", issuer: "UAIP CA", expires: "2025-12-31", status: "valid" },
-                                    { id: "cert_k2m1", subject: "Agent-Vision-1", issuer: "UAIP CA", expires: "2024-05-20", status: "expiring_soon" },
-                                    { id: "cert_99aa", subject: "Old-Sensor-X", issuer: "Internal CA", expires: "2023-01-01", status: "revoked" },
-                                ].map((cert) => (
-                                    <div key={cert.id} className="flex items-center justify-between border-b last:border-0 pb-4 last:pb-0">
-                                        <div className="flex items-center space-x-4">
-                                            <div className="p-2 bg-muted rounded-full">
-                                                <FileKey className="w-5 h-5" />
-                                            </div>
-                                            <div>
-                                                <p className="font-medium">{cert.subject}</p>
-                                                <p className="text-xs text-muted-foreground">ID: {cert.id} • Issued by {cert.issuer}</p>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center space-x-4">
-                                            <div className="text-sm text-right">
-                                                <p className="text-muted-foreground text-xs">Expires</p>
-                                                <p>{cert.expires}</p>
-                                            </div>
-                                            <Badge variant={cert.status === 'valid' ? 'default' : cert.status === 'revoked' ? 'destructive' : 'secondary'}>
-                                                {cert.status}
+    const refresh = async () => {
+        setIsLoading(true)
+        try {
+            const [healthResponse, usersResponse] = await Promise.all([
+                api.get<HealthCheckResponse>("/api/v1/system/health"),
+                api.get<UserListResponse>("/api/v1/users"),
+            ])
+
+            setHealth(healthResponse.data)
+            setUsers(usersResponse.data.users)
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, "Failed to load security data"))
+        } finally {
+            setIsLoading(false)
+        }
+    }
+
+    useEffect(() => {
+        refresh()
+    }, [])
+
+    const handleToggleUser = async (user: UserInfo) => {
+        try {
+            await api.post(`/api/v1/users/${user.id}/status`, {
+                active: !user.active,
+            })
+            toast.success(`User ${user.active ? "disabled" : "enabled"}`)
+            await refresh()
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, "Failed to update user status"))
+        }
+    }
+
+    const handleBackup = async () => {
+        setIsSubmitting(true)
+        try {
+            const response = await api.post<BackupResponse>("/api/v1/system/backup", {
+                include_data: includeData,
+                max_rows_per_table: Number(maxRows),
+            })
+            setBackup(response.data)
+            toast.success("Backup created")
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, "Failed to create backup"))
+        } finally {
+            setIsSubmitting(false)
+        }
+    }
+
+    const adminCount = users.filter((user) => user.role === "admin" && user.active).length
+    const inactiveCount = users.filter((user) => !user.active).length
+
+    const containerVariants: Variants = {
+        hidden: { opacity: 0 },
+        show: {
+            opacity: 1,
+            transition: { staggerChildren: 0.1 }
+        }
+    }
+
+    const itemVariants: Variants = {
+        hidden: { opacity: 0, y: 20 },
+        show: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 300, damping: 24 } }
+    }
+
+    return (
+        <motion.div
+            initial="hidden"
+            animate="show"
+            variants={containerVariants}
+            className="p-8 space-y-8 bg-background/50 min-h-full"
+        >
+            <motion.div variants={itemVariants} className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div>
+                    <h2 className="text-4xl font-extrabold tracking-tight mb-2 text-gradient">Security Center</h2>
+                    <p className="text-muted-foreground mt-2">
+                        Operational security view backed by health, user and backup endpoints.
+                    </p>
+                </div>
+                <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="px-3 py-1 bg-black/20 backdrop-blur-md border-white/5">
+                        <ShieldCheck className="w-4 h-4 mr-2" />
+                        {health?.status ?? "unknown"}
+                    </Badge>
+                    <Button variant="outline" onClick={refresh} disabled={isLoading}>
+                        <RefreshCw className="mr-2 h-4 w-4" />
+                        Refresh
+                    </Button>
+                </div>
+            </motion.div>
+
+            <motion.div variants={itemVariants} className="grid gap-4 md:grid-cols-4">
+                <Card className="h-full">
+                    <CardHeader className="pb-2">
+                        <CardDescription>Security Posture</CardDescription>
+                        <CardTitle>{health?.status ?? "unknown"}</CardTitle>
+                    </CardHeader>
+                </Card>
+                <Card className="h-full">
+                    <CardHeader className="pb-2">
+                        <CardDescription>Admins</CardDescription>
+                        <CardTitle>{adminCount}</CardTitle>
+                    </CardHeader>
+                </Card>
+                <Card className="h-full">
+                    <CardHeader className="pb-2">
+                        <CardDescription>Inactive Users</CardDescription>
+                        <CardTitle>{inactiveCount}</CardTitle>
+                    </CardHeader>
+                </Card>
+                <Card className="h-full">
+                    <CardHeader className="pb-2">
+                        <CardDescription>Dependencies</CardDescription>
+                        <CardTitle>{health?.dependencies.length ?? 0}</CardTitle>
+                    </CardHeader>
+                </Card>
+            </motion.div>
+
+            <motion.div variants={itemVariants} className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2">
+                            <Users className="h-5 w-5" />
+                            Access Control
+                        </CardTitle>
+                        <CardDescription>Quick status toggles for users already managed by the backend.</CardDescription>
+                    </CardHeader>
+                    <CardContent className="grid gap-4">
+                        {users.length === 0 ? (
+                            <div className="text-sm text-muted-foreground">No users found.</div>
+                        ) : (
+                            users.map((user) => (
+                                <div key={user.id} className="flex flex-col gap-3 rounded-lg border p-4 md:flex-row md:items-center md:justify-between">
+                                    <div>
+                                        <div className="font-medium">{user.name}</div>
+                                        <div className="text-xs text-muted-foreground">{user.email}</div>
+                                        <div className="mt-1 flex items-center gap-2">
+                                            <Badge variant="secondary">{user.role}</Badge>
+                                            <Badge variant={user.active ? "default" : "secondary"}>
+                                                {user.active ? "active" : "inactive"}
                                             </Badge>
-                                            <Button variant="ghost" size="sm">Manage</Button>
                                         </div>
                                     </div>
-                                ))}
-                            </div>
-                        </CardContent>
-                    </Card>
-                </TabsContent>
-                <TabsContent value="access" className="space-y-4">
-                    <div className="grid gap-4 md:grid-cols-2">
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>Role Based Access</CardTitle>
-                                <CardDescription>Defined roles and their permissions.</CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-4">
-                                <div className="flex items-center justify-between">
-                                    <div className="flex items-center space-x-2">
-                                        <Lock className="w-4 h-4 text-muted-foreground" />
-                                        <span className="font-medium">Administrator</span>
-                                    </div>
-                                    <Badge variant="outline">Full Access</Badge>
+                                    <Button variant="outline" onClick={() => handleToggleUser(user)}>
+                                        {user.active ? "Disable" : "Enable"}
+                                    </Button>
                                 </div>
-                                <div className="flex items-center justify-between">
-                                    <div className="flex items-center space-x-2">
-                                        <Lock className="w-4 h-4 text-muted-foreground" />
-                                        <span className="font-medium">Operator</span>
-                                    </div>
-                                    <Badge variant="outline">Read/Write</Badge>
-                                </div>
-                                <div className="flex items-center justify-between">
-                                    <div className="flex items-center space-x-2">
-                                        <Lock className="w-4 h-4 text-muted-foreground" />
-                                        <span className="font-medium">Viewer</span>
-                                    </div>
-                                    <Badge variant="outline">Read Only</Badge>
-                                </div>
-                            </CardContent>
-                        </Card>
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>API Access</CardTitle>
-                                <CardDescription>Active API keys and tokens.</CardDescription>
-                            </CardHeader>
-                            <CardContent>
-                                <div className="text-center py-8 text-muted-foreground">
-                                    No external API keys generated.
-                                </div>
-                                <Button className="w-full" variant="outline">Generate New Key</Button>
-                            </CardContent>
-                        </Card>
-                    </div>
-                </TabsContent>
-                <TabsContent value="audit" className="space-y-4">
+                            ))
+                        )}
+                    </CardContent>
+                </Card>
+
+                <div className="grid gap-6">
                     <Card>
                         <CardHeader>
-                            <CardTitle>Recent Activity</CardTitle>
-                            <CardDescription>
-                                Security events and access logs.
-                            </CardDescription>
+                            <CardTitle className="flex items-center gap-2">
+                                <ShieldCheck className="h-5 w-5" />
+                                Dependency Health
+                            </CardTitle>
+                            <CardDescription>Live system dependency checks from `/api/v1/system/health`.</CardDescription>
                         </CardHeader>
-                        <CardContent>
-                            <div className="space-y-6">
-                                {[
-                                    { event: "Login Success", user: "diallo@uaip.admin", ip: "192.168.1.50", time: "Just now", icon: ShieldCheck, color: "text-emerald-500" },
-                                    { event: "Config Change", user: "system", ip: "localhost", time: "1 hour ago", icon: Settings2, color: "text-blue-500" },
-                                    { event: "Failed Login", user: "unknown", ip: "10.0.0.99", time: "3 hours ago", icon: AlertOctagon, color: "text-red-500" },
-                                    { event: "Device Registered", user: "SmartCam-3000", ip: "192.168.1.102", time: "5 hours ago", icon: History, color: "text-muted-foreground" },
-                                ].map((log, i) => (
-                                    <div key={i} className="flex items-start justify-between">
-                                        <div className="flex items-start space-x-4">
-                                            <log.icon className={`w-5 h-5 mt-0.5 ${log.color}`} />
-                                            <div>
-                                                <p className="text-sm font-medium">{log.event}</p>
-                                                <p className="text-xs text-muted-foreground">{log.user} • {log.ip}</p>
-                                            </div>
-                                        </div>
-                                        <span className="text-xs text-muted-foreground">{log.time}</span>
+                        <CardContent className="grid gap-3">
+                            {health?.dependencies.map((dependency) => (
+                                <div key={dependency.name} className="flex items-center justify-between rounded-lg border p-3 text-sm">
+                                    <div>
+                                        <div className="font-medium">{dependency.name}</div>
+                                        <div className="text-xs text-muted-foreground">{dependency.message ?? "No detail"}</div>
                                     </div>
-                                ))}
-                            </div>
+                                    <Badge variant={dependency.status === "healthy" ? "default" : "secondary"}>
+                                        {dependency.status}
+                                    </Badge>
+                                </div>
+                            ))}
                         </CardContent>
                     </Card>
-                </TabsContent>
-            </Tabs>
-        </div>
+
+                    <Card>
+                        <CardHeader>
+                            <CardTitle className="flex items-center gap-2">
+                                <DatabaseBackup className="h-5 w-5" />
+                                System Backup
+                            </CardTitle>
+                            <CardDescription>Create a backup snapshot through the backend API.</CardDescription>
+                        </CardHeader>
+                        <CardContent className="grid gap-4">
+                            <div className="flex items-center justify-between rounded-lg border p-4">
+                                <div className="space-y-1">
+                                    <Label htmlFor="include-data">Include sampled data</Label>
+                                    <p className="text-xs text-muted-foreground">Adds sample rows for each exported table.</p>
+                                </div>
+                                <Switch id="include-data" checked={includeData} onCheckedChange={setIncludeData} />
+                            </div>
+                            <div className="grid gap-2">
+                                <Label htmlFor="max-rows" className="text-muted-foreground">Max rows per table</Label>
+                                <Input className="bg-black/20 backdrop-blur-md rounded-xl h-11 border-white/5" id="max-rows" value={maxRows} onChange={(event) => setMaxRows(event.target.value)} />
+                            </div>
+                            <Button onClick={handleBackup} disabled={isSubmitting}>
+                                Create Backup
+                            </Button>
+                            {backup ? (
+                                <div className="rounded-lg border p-4 text-sm">
+                                    <div className="font-medium break-all">{backup.file_path}</div>
+                                    <div className="text-muted-foreground">Tables: {backup.tables.length}</div>
+                                    <div className="text-muted-foreground">Redis: {backup.redis_connected ? "connected" : "offline"}</div>
+                                    <div className="text-muted-foreground">NATS: {backup.nats_connected ? "connected" : "offline"}</div>
+                                </div>
+                            ) : null}
+                        </CardContent>
+                    </Card>
+                </div>
+            </motion.div>
+        </motion.div>
     )
 }
-
-import { Settings2 } from "lucide-react"
-

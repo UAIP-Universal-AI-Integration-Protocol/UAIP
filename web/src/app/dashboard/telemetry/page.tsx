@@ -1,197 +1,327 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { motion, type Variants } from "framer-motion"
+import { RefreshCw } from "lucide-react"
 import {
-    LineChart,
+    Bar,
+    BarChart,
+    CartesianGrid,
     Line,
+    LineChart,
+    ResponsiveContainer,
+    Tooltip,
     XAxis,
     YAxis,
-    CartesianGrid,
-    Tooltip,
-    ResponsiveContainer,
-    BarChart,
-    Bar,
-    AreaChart,
-    Area
 } from "recharts"
 
-const MOCK_TEMPERATURE_DATA = [
-    { time: "00:00", indoor: 21, outdoor: 15 },
-    { time: "04:00", indoor: 20, outdoor: 14 },
-    { time: "08:00", indoor: 22, outdoor: 18 },
-    { time: "12:00", indoor: 24, outdoor: 22 },
-    { time: "16:00", indoor: 23, outdoor: 20 },
-    { time: "20:00", indoor: 22, outdoor: 17 },
-    { time: "23:59", indoor: 21, outdoor: 16 },
-]
+import api, { getApiErrorMessage } from "@/lib/api"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Label } from "@/components/ui/label"
+import { toast } from "sonner"
+import type {
+    DeviceHealthResponse,
+    DeviceListResponse,
+    DeviceStatusResponse,
+    TelemetryResponse,
+} from "@/types/api"
 
-const MOCK_NETWORK_DATA = [
-    { time: "00:00", rx: 120, tx: 40 },
-    { time: "04:00", rx: 80, tx: 20 },
-    { time: "08:00", rx: 450, tx: 120 },
-    { time: "12:00", rx: 900, tx: 300 },
-    { time: "16:00", rx: 850, tx: 280 },
-    { time: "20:00", rx: 600, tx: 150 },
-    { time: "23:59", rx: 300, tx: 80 },
-]
+type DeviceOption = {
+    device_id: string
+    name: string
+}
 
-const MOCK_CPU_DATA = [
-    { name: "Core", usage: 45 },
-    { name: "Auth", usage: 12 },
-    { name: "Registry", usage: 8 },
-    { name: "Router", usage: 32 },
-    { name: "Adapter", usage: 25 },
-]
+function extractNumericMetrics(points: TelemetryResponse["points"]) {
+    const metricNames = new Set<string>()
+    const rows = points
+        .slice()
+        .reverse()
+        .map((point) => {
+            const base: Record<string, number | string> = {
+                timestamp: point.timestamp,
+            }
+
+            if (point.data && typeof point.data === "object" && !Array.isArray(point.data)) {
+                for (const [key, value] of Object.entries(point.data)) {
+                    if (typeof value === "number" && Number.isFinite(value)) {
+                        base[key] = value
+                        metricNames.add(key)
+                    }
+                }
+            }
+
+            return base
+        })
+
+    return {
+        rows,
+        metricNames: Array.from(metricNames),
+    }
+}
 
 export default function TelemetryPage() {
-    const [temperatureData, setTemperatureData] = useState(MOCK_TEMPERATURE_DATA)
-    const [networkData, setNetworkData] = useState(MOCK_NETWORK_DATA)
-    const [cpuData, setCpuData] = useState(MOCK_CPU_DATA)
+    const [devices, setDevices] = useState<DeviceOption[]>([])
+    const [selectedDeviceId, setSelectedDeviceId] = useState("")
+    const [telemetry, setTelemetry] = useState<TelemetryResponse | null>(null)
+    const [deviceStatus, setDeviceStatus] = useState<DeviceStatusResponse | null>(null)
+    const [deviceHealth, setDeviceHealth] = useState<DeviceHealthResponse | null>(null)
+    const [selectedMetric, setSelectedMetric] = useState("")
     const [isLoading, setIsLoading] = useState(true)
 
     useEffect(() => {
-        const fetchTelemetry = async () => {
+        const loadDevices = async () => {
             try {
-                await new Promise((resolve) => setTimeout(resolve, 800))
-                setTemperatureData(MOCK_TEMPERATURE_DATA)
-                setNetworkData(MOCK_NETWORK_DATA)
-                setCpuData(MOCK_CPU_DATA)
+                const response = await api.get<DeviceListResponse>("/api/v1/devices")
+                const nextDevices = response.data.devices.map((device) => ({
+                    device_id: device.device_id,
+                    name: device.name,
+                }))
+                setDevices(nextDevices)
+                if (nextDevices[0]) {
+                    setSelectedDeviceId(nextDevices[0].device_id)
+                } else {
+                    setIsLoading(false)
+                }
             } catch (error) {
-                console.warn("Failed to fetch telemetry, using mock data:", error)
-            } finally {
+                toast.error(getApiErrorMessage(error, "Failed to load devices"))
                 setIsLoading(false)
             }
         }
 
-        fetchTelemetry()
+        loadDevices()
     }, [])
 
-    if (isLoading) {
-        return <div className="flex h-screen items-center justify-center">Loading Telemetry...</div>
+    const refreshTelemetry = async (deviceId: string) => {
+        if (!deviceId) {
+            setTelemetry(null)
+            setDeviceStatus(null)
+            setDeviceHealth(null)
+            setSelectedMetric("")
+            setIsLoading(false)
+            return
+        }
+
+        setIsLoading(true)
+        try {
+            const [telemetryResponse, statusResponse, healthResponse] = await Promise.all([
+                api.get<TelemetryResponse>(`/api/v1/devices/${deviceId}/telemetry?limit=50`),
+                api.get<DeviceStatusResponse>(`/api/v1/devices/${deviceId}/status`),
+                api.get<DeviceHealthResponse>(`/api/v1/devices/${deviceId}/health`),
+            ])
+
+            setTelemetry(telemetryResponse.data)
+            setDeviceStatus(statusResponse.data)
+            setDeviceHealth(healthResponse.data)
+
+            const metrics = extractNumericMetrics(telemetryResponse.data.points).metricNames
+            setSelectedMetric((current) => (current && metrics.includes(current) ? current : metrics[0] ?? ""))
+        } catch (error) {
+            setTelemetry(null)
+            setDeviceStatus(null)
+            setDeviceHealth(null)
+            setSelectedMetric("")
+            toast.error(getApiErrorMessage(error, "Failed to load telemetry"))
+        } finally {
+            setIsLoading(false)
+        }
+    }
+
+    useEffect(() => {
+        if (selectedDeviceId) {
+            refreshTelemetry(selectedDeviceId)
+        }
+    }, [selectedDeviceId])
+
+    const { rows, metricNames } = extractNumericMetrics(telemetry?.points ?? [])
+    const latestPoint = telemetry?.points[0]
+
+    const containerVariants: Variants = {
+        hidden: { opacity: 0 },
+        show: {
+            opacity: 1,
+            transition: { staggerChildren: 0.1 }
+        }
+    }
+
+    const itemVariants: Variants = {
+        hidden: { opacity: 0, y: 20 },
+        show: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 300, damping: 24 } }
+    }
+
+    if (isLoading && devices.length === 0) {
+        return <div className="flex h-screen items-center justify-center">Loading telemetry...</div>
     }
 
     return (
-        <div className="container mx-auto py-10 px-10">
-            <div className="flex items-center justify-between space-y-2 mb-8">
+        <motion.div
+            initial="hidden"
+            animate="show"
+            variants={containerVariants}
+            className="p-8 space-y-8 bg-background/50 min-h-full"
+        >
+            <motion.div variants={itemVariants} className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8">
                 <div>
-                    <h2 className="text-3xl font-bold tracking-tight">System Telemetry</h2>
-                    <p className="text-muted-foreground">Real-time metrics and historical data analysis.</p>
+                    <h2 className="text-4xl font-extrabold tracking-tight mb-2 text-gradient">System Telemetry</h2>
+                    <p className="text-muted-foreground mt-2">Live device telemetry backed by `/api/v1/devices/:id/telemetry`.</p>
                 </div>
-            </div>
+                <Button variant="outline" onClick={() => refreshTelemetry(selectedDeviceId)} disabled={!selectedDeviceId || isLoading}>
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                    Refresh
+                </Button>
+            </motion.div>
 
-            <Tabs defaultValue="overview" className="space-y-4">
-                <TabsList>
-                    <TabsTrigger value="overview">Overview</TabsTrigger>
-                    <TabsTrigger value="network">Network</TabsTrigger>
-                    <TabsTrigger value="environment">Environment</TabsTrigger>
-                </TabsList>
+            <motion.div variants={itemVariants} className="grid gap-4 md:grid-cols-4 mb-6">
+                <Card className="h-full">
+                    <CardHeader className="pb-2">
+                        <CardDescription>Device</CardDescription>
+                        <CardTitle>{selectedDeviceId || "-"}</CardTitle>
+                    </CardHeader>
+                </Card>
+                <Card className="h-full">
+                    <CardHeader className="pb-2">
+                        <CardDescription>Status</CardDescription>
+                        <CardTitle>{deviceStatus?.status ?? "-"}</CardTitle>
+                    </CardHeader>
+                </Card>
+                <Card className="h-full">
+                    <CardHeader className="pb-2">
+                        <CardDescription>Health</CardDescription>
+                        <CardTitle>{deviceHealth?.health ?? "-"}</CardTitle>
+                    </CardHeader>
+                </Card>
+                <Card className="h-full">
+                    <CardHeader className="pb-2">
+                        <CardDescription>Points</CardDescription>
+                        <CardTitle>{telemetry?.points.length ?? 0}</CardTitle>
+                    </CardHeader>
+                </Card>
+            </motion.div>
 
-                <TabsContent value="overview" className="space-y-4">
-                    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-7">
-                        <Card className="col-span-4">
-                            <CardHeader>
-                                <CardTitle>Network Traffic (24h)</CardTitle>
-                                <CardDescription>Aggregate inbound and outbound traffic.</CardDescription>
-                            </CardHeader>
-                            <CardContent className="pl-2">
-                                <ResponsiveContainer width="100%" height={350}>
-                                    <AreaChart data={networkData}>
-                                        <defs>
-                                            <linearGradient id="colorRx" x1="0" y1="0" x2="0" y2="1">
-                                                <stop offset="5%" stopColor="#10b981" stopOpacity={0.8} />
-                                                <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                                            </linearGradient>
-                                            <linearGradient id="colorTx" x1="0" y1="0" x2="0" y2="1">
-                                                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.8} />
-                                                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-                                            </linearGradient>
-                                        </defs>
-                                        <XAxis
-                                            dataKey="time"
-                                            stroke="#888888"
-                                            fontSize={12}
-                                            tickLine={false}
-                                            axisLine={false}
-                                        />
-                                        <YAxis
-                                            stroke="#888888"
-                                            fontSize={12}
-                                            tickLine={false}
-                                            axisLine={false}
-                                            tickFormatter={(value) => `${value} MB`}
-                                        />
-                                        <CartesianGrid strokeDasharray="3 3" className="stroke-muted" vertical={false} />
-                                        <Tooltip
-                                            contentStyle={{ backgroundColor: "hsl(var(--card))", borderColor: "hsl(var(--border))" }}
-                                            itemStyle={{ color: "hsl(var(--foreground))" }}
-                                        />
-                                        <Area type="monotone" dataKey="rx" stroke="#10b981" fillOpacity={1} fill="url(#colorRx)" name="Inbound" />
-                                        <Area type="monotone" dataKey="tx" stroke="#3b82f6" fillOpacity={1} fill="url(#colorTx)" name="Outbound" />
-                                    </AreaChart>
-                                </ResponsiveContainer>
-                            </CardContent>
-                        </Card>
-                        <Card className="col-span-3">
-                            <CardHeader>
-                                <CardTitle>Service Load</CardTitle>
-                                <CardDescription>CPU usage by microservice.</CardDescription>
-                            </CardHeader>
-                            <CardContent>
-                                <ResponsiveContainer width="100%" height={350}>
-                                    <BarChart data={cpuData} layout="vertical" margin={{ left: 20 }}>
-                                        <XAxis type="number" hide />
-                                        <YAxis dataKey="name" type="category" stroke="#888888" fontSize={12} tickLine={false} axisLine={false} />
-                                        <Tooltip
-                                            cursor={{ fill: "transparent" }}
-                                            contentStyle={{ backgroundColor: "hsl(var(--card))", borderColor: "hsl(var(--border))" }}
-                                            itemStyle={{ color: "hsl(var(--foreground))" }}
-                                        />
-                                        <Bar dataKey="usage" fill="#f43f5e" radius={[0, 4, 4, 0]} barSize={32} />
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            </CardContent>
-                        </Card>
-                    </div>
-                </TabsContent>
+            <motion.div variants={itemVariants}>
+                <Card className="mb-6">
+                    <CardHeader>
+                        <CardTitle>Selection</CardTitle>
+                        <CardDescription>Choose a device and metric available in the telemetry payload.</CardDescription>
+                    </CardHeader>
+                    <CardContent className="grid gap-4 md:grid-cols-2">
+                        <div className="grid gap-2">
+                            <Label htmlFor="telemetry-device" className="text-muted-foreground">Device</Label>
+                            <select
+                                id="telemetry-device"
+                                className="bg-black/20 backdrop-blur-md rounded-xl h-11 border border-white/5 px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                                value={selectedDeviceId}
+                                onChange={(event) => setSelectedDeviceId(event.target.value)}
+                            >
+                                <option value="" className="bg-background">Select a device</option>
+                                {devices.map((device) => (
+                                    <option key={device.device_id} value={device.device_id} className="bg-background">
+                                        {device.device_id} - {device.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="telemetry-metric" className="text-muted-foreground">Metric</Label>
+                            <select
+                                id="telemetry-metric"
+                                className="bg-black/20 backdrop-blur-md rounded-xl h-11 border border-white/5 px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                                value={selectedMetric}
+                                onChange={(event) => setSelectedMetric(event.target.value)}
+                            >
+                                <option value="" className="bg-background">Select a metric</option>
+                                {metricNames.map((metric) => (
+                                    <option key={metric} value={metric} className="bg-background">
+                                        {metric}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    </CardContent>
+                </Card>
+            </motion.div>
 
-                <TabsContent value="environment" className="space-y-4">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Temperature Trends</CardTitle>
-                            <CardDescription>Indoor vs Outdoor sensors over time.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="pl-2">
-                            <ResponsiveContainer width="100%" height={400}>
-                                <LineChart data={temperatureData}>
+            <motion.div variants={itemVariants} className="grid gap-4 md:grid-cols-2 lg:grid-cols-7">
+                <Card className="col-span-4">
+                    <CardHeader>
+                        <CardTitle>Metric Timeline</CardTitle>
+                        <CardDescription>
+                            {selectedMetric ? `Latest series for ${selectedMetric}` : "No numeric telemetry metric available"}
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="pl-2">
+                        {selectedMetric ? (
+                            <ResponsiveContainer width="100%" height={350}>
+                                <LineChart data={rows}>
                                     <XAxis
-                                        dataKey="time"
+                                        dataKey="timestamp"
                                         stroke="#888888"
                                         fontSize={12}
                                         tickLine={false}
                                         axisLine={false}
+                                        tickFormatter={(value) => new Date(value).toLocaleTimeString()}
                                     />
-                                    <YAxis
-                                        stroke="#888888"
-                                        fontSize={12}
-                                        tickLine={false}
-                                        axisLine={false}
-                                        tickFormatter={(value) => `${value}°C`}
-                                    />
+                                    <YAxis stroke="#888888" fontSize={12} tickLine={false} axisLine={false} />
                                     <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
                                     <Tooltip
+                                        labelFormatter={(value) => new Date(value).toLocaleString()}
                                         contentStyle={{ backgroundColor: "hsl(var(--card))", borderColor: "hsl(var(--border))" }}
                                         itemStyle={{ color: "hsl(var(--foreground))" }}
                                     />
-                                    <Line type="monotone" dataKey="indoor" stroke="#8884d8" strokeWidth={2} activeDot={{ r: 8 }} />
-                                    <Line type="monotone" dataKey="outdoor" stroke="#82ca9d" strokeWidth={2} />
+                                    <Line type="monotone" dataKey={selectedMetric} stroke="#2563eb" strokeWidth={2} activeDot={{ r: 6 }} />
                                 </LineChart>
                             </ResponsiveContainer>
-                        </CardContent>
-                    </Card>
-                </TabsContent>
-            </Tabs>
-        </div>
+                        ) : (
+                            <div className="flex h-[350px] items-center justify-center text-sm text-muted-foreground">
+                                This device does not expose top-level numeric telemetry fields yet.
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+                <Card className="col-span-3">
+                    <CardHeader>
+                        <CardTitle>Current Snapshot</CardTitle>
+                        <CardDescription>Latest numeric values derived from the most recent telemetry point.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        {selectedMetric && rows.length > 0 ? (
+                            <ResponsiveContainer width="100%" height={350}>
+                                <BarChart
+                                    data={metricNames.map((metric) => ({
+                                        name: metric,
+                                        value: Number(rows[rows.length - 1]?.[metric] ?? 0),
+                                    }))}
+                                >
+                                    <XAxis dataKey="name" stroke="#888888" fontSize={12} tickLine={false} axisLine={false} />
+                                    <YAxis stroke="#888888" fontSize={12} tickLine={false} axisLine={false} />
+                                    <Tooltip contentStyle={{ backgroundColor: "hsl(var(--card))", borderColor: "hsl(var(--border))" }} />
+                                    <Bar dataKey="value" fill="#16a34a" radius={[4, 4, 0, 0]} />
+                                </BarChart>
+                            </ResponsiveContainer>
+                        ) : (
+                            <div className="flex h-[350px] items-center justify-center text-sm text-muted-foreground">
+                                No chartable values available.
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+            </motion.div>
+
+            <motion.div variants={itemVariants}>
+                <Card className="mt-6">
+                    <CardHeader>
+                        <CardTitle>Latest Raw Payload</CardTitle>
+                        <CardDescription>
+                            {latestPoint ? `Source: ${latestPoint.source} - ${new Date(latestPoint.timestamp).toLocaleString()}` : "No telemetry yet"}
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <pre className="overflow-x-auto rounded-xl border-white/5 bg-black/20 backdrop-blur-md p-4 text-xs font-mono">
+                            {latestPoint ? JSON.stringify(latestPoint.data, null, 2) : "No payload available."}
+                        </pre>
+                    </CardContent>
+                </Card>
+            </motion.div>
+        </motion.div>
     )
 }
